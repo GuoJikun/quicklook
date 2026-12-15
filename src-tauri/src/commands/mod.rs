@@ -15,8 +15,8 @@ pub use document::document;
 pub use image::{clear_image_cache, convert_to_png};
 pub use pdf::{clear_pdf_cache, get_pdf_outline, get_pdf_page_sizes, render_pdf_page};
 pub use system::{
-    clear_cache, get_default_program_name, open_upgrade, set_locale, set_log_level,
-    show_open_with_dialog,
+    clear_cache, get_default_program_name, mica_state, open_upgrade, set_locale, set_log_level,
+    set_mica, set_window_dark, show_open_with_dialog,
 };
 pub use upgrade::{UpgradeState, upgrade_cancel_download, upgrade_download_and_install};
 pub use video::{

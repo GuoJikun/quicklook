@@ -82,6 +82,7 @@ E:/private/Rust/quicklook/
 │       │   ├── video.rs           # check_ffmpeg(), prepare_video_for_preview(), convert_video_to_hls(), cancel_video_conversion()
 │       │   └── system.rs          # set_log_level(), show_open_with_dialog(),
 │       │                          #   get_default_program_name(), clear_cache()
+│       │                          #   mica_state(), set_mica()
 │       ├── helper/                # 内部业务逻辑
 │       │   ├── mod.rs             # get_webview_window(), get_scaled_size()
 │       │   ├── config.rs          # 读取 resources/config.json
@@ -90,7 +91,8 @@ E:/private/Rust/quicklook/
 │       │   ├── audio.rs           # 重导出 quicklook-audio
 │       │   ├── image.rs           # 重导出 quicklook-image
 │       │   ├── ffmp.rs            # 重导出 quicklook-video
-│       │   └── monitor.rs         # 屏幕信息 (GDI)
+│       │   ├── monitor.rs         # 屏幕信息 (GDI)
+│       │   └── mica.rs            # 窗口材质 Mica：DWM 系统背景开关与支持探测
 │       ├── preview/               # 预览激活
 │       │   ├── mod.rs             # 全局状态 + init_preview_file()
 │       │   ├── hook.rs            # 键盘钩子 (WH_KEYBOARD_LL)
@@ -172,7 +174,7 @@ error.rs (统一错误类型: QuickLookError)
 
 ```
 
-## IPC 命令清单 (22 个)
+## IPC 命令清单 (25 个)
 
 | 命令 | 方向 | 前端模块 | 后端入口 | 后端实现 |
 |------|------|----------|----------|----------|
@@ -199,6 +201,9 @@ error.rs (统一错误类型: QuickLookError)
 | `get_default_program_name` | FE → BE | header.vue | `commands/system.rs` | helper/win (AssocQueryStringW) |
 | `set_log_level` | FE → BE | settings.vue | `commands/system.rs` | log::set_max_level |
 | `set_locale` | FE → BE | settings.vue | `commands/system.rs` | i18n::save_locale + tray::refresh_tray + emit `locale-changed` |
+| `mica_state` | FE → BE | hooks/mica.ts | `commands/system.rs` | helper/mica (注册表读 build + store 读开关) |
+| `set_mica` | FE → BE | settings.vue | `commands/system.rs` | helper/mica (DWMWA_SYSTEMBACKDROP_TYPE) + emit `mica-changed` |
+| `set_window_dark` | FE → BE | hooks/mica.ts | `commands/system.rs` | helper/mica (DWMWA_USE_IMMERSIVE_DARK_MODE，主题变化时上报) |
 
 ## 空格键预览完整流程
 

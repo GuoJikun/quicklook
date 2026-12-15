@@ -2,6 +2,7 @@ pub mod audio;
 pub mod config;
 pub mod ffmp;
 pub mod image;
+pub mod mica;
 pub mod monitor;
 pub mod selected_file;
 pub mod win;

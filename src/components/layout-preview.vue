@@ -31,7 +31,8 @@ const props = defineProps<Props>()
 
 <style scoped lang="scss">
 /* 三层结构：标题行 44 → 命令栏 44 → 内容 1fr（两层高度都取 --layout-*-h）。
-   三层同为 --color-bg 底色，没有白底横带与 1px 分隔线，
+   标题行与命令栏不铺底色，窗口底色（开启 Mica 时即材质本身）直接透上来；
+   内容区仍保留纯色底，图片、文档这类对底色敏感的内容不受材质影响。
    视觉衔接靠留白与控件本身的圆角，与音频预览保持同一套语言。 */
 .preview {
     width: 100vw;
@@ -40,7 +41,7 @@ const props = defineProps<Props>()
     position: relative;
     display: flex;
     flex-direction: column;
-    background-color: var(--color-bg);
+    background-color: var(--color-window-bg);
 
     &-toolbar {
         flex: none;
@@ -62,6 +63,8 @@ const props = defineProps<Props>()
         justify-content: center;
         align-items: center;
         overflow: hidden;
+        /* 内容区不参与材质：这里是看得最久的一块，纯色底保证图片与文字的可读性 */
+        background-color: var(--color-bg);
 
         /* loading 蒙版跟随主题，避免暗色下闪一片浅灰 */
         :deep(.el-loading-mask) {

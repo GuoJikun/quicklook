@@ -8,7 +8,16 @@
     --color-accent: #0078d4;
 
     --color-bg: #f3f3f3;
+    /* 窗口最外层底色：不透明时等于 --color-bg，开启 Mica 后转为透明，
+       把窗口底交给 DWM 的材质（见文件末尾 html.mica）。内容区仍用 --color-bg，
+       保证图片、文档这类对底色敏感的内容不会浮在材质上。 */
+    --color-window-bg: var(--color-bg);
     --color-surface: #ffffff;
+    /* 卡片底与对话框底：默认就是 surface，开启 Mica 后转为半透明（见文件末尾）。
+       拆成两个语义变量而不是在组件里各写一条 html.mica 规则：scoped 样式里的
+       :global() 带后代选择器会被编译器丢掉后半段，只能靠变量在根上分叉。 */
+    --color-card-bg: var(--color-surface);
+    --color-dialog-bg: var(--color-surface);
     --color-text-primary: #1a1a1a;
     --color-text-secondary: #555555;
     /* 第三级文字：元信息、说明、空态、三级目录项。
@@ -87,6 +96,7 @@ html.dark {
     --color-accent: #0078d4;
 
     --color-bg: #1c1c1c;
+    --color-window-bg: var(--color-bg);
     --color-surface: #2b2b2b;
     --color-text-primary: #ffffff;
     --color-text-secondary: #cccccc;
@@ -142,4 +152,26 @@ html.dark {
     --ht-selection-border-color: var(--color-brand-fg);
     --ht-scrollbar-track-color: transparent;
     --ht-scrollbar-thumb-color: var(--color-border);
+}
+
+/* ==== 窗口材质（Mica） ====
+   开关在 Rust 侧（helper/mica.rs）：它改的是 DWM 的系统背景，CSS 无法修改。
+   这里只负责把窗口底色让出来 —— html 上没有 .mica 时 --color-window-bg 仍是
+   不透明纯色，观感与旧版一致；加上 .mica 后窗口底透明，材质才透得上来。
+   材质的明暗由 Rust 侧按应用主题上报给 DWM（DWMWA_USE_IMMERSIVE_DARK_MODE），
+   CSS 这边不必再分叉 —— 浅色 / 深色两套 --color-surface 会自动决定半透明的深浅。 */
+html.mica {
+    --color-window-bg: transparent;
+    /* 卡片与对话框让出一点底色：不透明底会把窗口里最能看见材质的地方压成空白，
+       留 78% / 88% 的不透明度既透得出材质，也保得住文字对比度。 */
+    --color-card-bg: color-mix(in srgb, var(--color-surface) 78%, transparent);
+    --color-dialog-bg: color-mix(in srgb, var(--color-surface) 88%, transparent);
+}
+
+/* 暗色下卡片更实一点：材质的暗版本身已经很接近 --color-surface，再透太多只会
+   让文字压在材质纹理上，读数变差；万一遇到不认沉浸式深色标志的第三方主题，
+   更实的卡片也还能兜住对比度。 */
+html.dark.mica {
+    --color-card-bg: color-mix(in srgb, var(--color-surface) 88%, transparent);
+    --color-dialog-bg: color-mix(in srgb, var(--color-surface) 94%, transparent);
 }
