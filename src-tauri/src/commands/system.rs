@@ -1,5 +1,5 @@
 use crate::error::QuickLookError;
-use crate::helper::win;
+use crate::helper::{mica, win};
 use crate::i18n::{self, Locale};
 use log::LevelFilter;
 use quicklook_docs::pdf as pdf_helper;
@@ -7,6 +7,7 @@ use quicklook_image::clear_image_cache;
 use quicklook_video::clear_ffmpeg_cache;
 use std::sync::atomic::{AtomicU8, Ordering};
 use tauri::{AppHandle, Emitter, Manager, command};
+use tauri_plugin_store::StoreExt;
 use windows::Win32::Foundation::HWND;
 
 /// 当前生效的日志级别（LevelFilter 的枚举值）。
@@ -76,6 +77,61 @@ pub async fn get_default_program_name(path: String) -> Result<String, QuickLookE
     tauri::async_runtime::spawn_blocking(move || win::get_default_program_name(&path))
         .await
         .map_err(|e| QuickLookError::WindowsApi(format!("获取默认程序任务执行失败: {}", e)))?
+}
+
+/* ---------------- 窗口材质（Mica） ---------------- */
+
+/// 窗口材质状态：系统是否支持 + 用户是否开启。
+///
+/// 前端拿它决定设置页开关是否可用、以及首帧要不要把窗口底色让给材质。
+#[derive(Debug, serde::Serialize)]
+pub struct MicaState {
+    pub supported: bool,
+    pub enabled: bool,
+}
+
+#[command]
+pub fn mica_state(app: AppHandle) -> MicaState {
+    MicaState {
+        supported: mica::is_supported(),
+        enabled: mica::stored_enabled(&app),
+    }
+}
+
+/// 开关 Mica：写入 store → 套到所有已开窗口 → 广播给各 webview 切 CSS 底色。
+///
+/// 三步的顺序不能换：`mica-changed` 只负责页面内的底色，窗口的 DWM 属性只有
+/// Rust 侧改得动，两者必须在同一次调用里一起生效，否则会看到「材质开了但页面
+/// 还是实心底」的中间态。
+#[command]
+pub fn set_mica(app: AppHandle, enabled: bool) -> Result<(), QuickLookError> {
+    let store = app
+        .store(i18n::CONFIG_STORE)
+        .map_err(|e| QuickLookError::Other(format!("打开配置失败: {e}")))?;
+    store.set(mica::STORE_KEY, serde_json::Value::Bool(enabled));
+    store
+        .save()
+        .map_err(|e| QuickLookError::Other(format!("保存窗口材质设置失败: {e}")))?;
+
+    // 系统不支持时无论如何都不该有材质，前端即便传 true 也按关闭处理
+    let enabled = enabled && mica::is_supported();
+    mica::apply_to_all(&app, enabled, mica::stored_dark(&app));
+
+    app.emit("mica-changed", enabled)
+        .map_err(|e| QuickLookError::Other(format!("广播窗口材质变更失败: {e}")))?;
+
+    log::info!("窗口材质已{}", if enabled { "开启" } else { "关闭" });
+    Ok(())
+}
+
+/// 前端切换明暗后上报当前主题。
+///
+/// 材质的亮版/暗版由 DWM 按 `DWMWA_USE_IMMERSIVE_DARK_MODE` 决定，而应用主题
+/// 存在 webview 的本地存储里，Rust 读不到，所以只能由前端告知。这里同时落一份
+/// 到 store：之后新建的窗口才能一开窗就是正确的明暗，不必等前端挂载完再纠正。
+#[command]
+pub fn set_window_dark(app: AppHandle, dark: bool) -> Result<(), QuickLookError> {
+    mica::save_dark(&app, dark).map_err(QuickLookError::Other)
 }
 
 /// 从设置页打开更新窗口。

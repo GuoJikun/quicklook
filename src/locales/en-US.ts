@@ -38,6 +38,7 @@ export default {
             support: 'Formats',
             language: 'Language',
             theme: 'Theme',
+            material: 'Material',
             code: 'Code',
             video: 'Video',
             cache: 'Cache',
@@ -74,6 +75,15 @@ export default {
             currentDesc: 'The sun/moon button in the preview title bar switches light and dark quickly',
             followSystem: ' (system)',
             note: 'Applies instantly with no Save button. After using the quick switch in a preview window, come back here to re-enable System.',
+        },
+        material: {
+            subtitle: 'Window backgrounds use the Windows 11 Mica material, tinted by the desktop wallpaper.',
+            toggle: 'Enable Mica material',
+            toggleDesc: 'When off, windows use an opaque solid background, same as before.',
+            toggleFailed: 'Failed to switch the material: {error}',
+            unsupported: 'Not supported here',
+            unsupportedDesc: 'Mica requires Windows 11 22H2 (build 22621) or later. This system stays on a solid background.',
+            note: 'The material only affects window backgrounds and cards; content areas stay opaque so images and documents remain readable.',
         },
         support: {
             title: 'Supported formats',

@@ -13,6 +13,7 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 // 所有窗口都会执行到这里，因此各窗口无需各自初始化；页面只按需调用 useTheme() 读取响应式状态。
 import './hooks/theme'
 import i18n, { initLocale, listenLocaleChange } from './locales'
+import { initMica, listenMicaChange } from './hooks/mica'
 
 const app = createApp(App)
 
@@ -36,9 +37,11 @@ if (!import.meta.env.DEV) {
         initSentry({ app, router })
     })
 }
-// 语言存在 config.data 里，需先读出再挂载，否则会先渲染一帧中文再跳变
-initLocale().finally(() => {
+// 语言存在 config.data 里，需先读出再挂载，否则会先渲染一帧中文再跳变；
+// 窗口材质同理：html.mica 要在第一帧之前就位，否则透明窗口会先闪一帧纯色底
+Promise.all([initLocale(), initMica()]).finally(() => {
     app.mount('#app')
-    // 其他窗口切换语言时同步当前窗口
+    // 其他窗口切换语言 / 材质时同步当前窗口
     void listenLocaleChange()
+    void listenMicaChange()
 })

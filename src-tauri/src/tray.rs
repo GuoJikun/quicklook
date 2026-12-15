@@ -8,6 +8,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_store::StoreExt;
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::helper::mica;
 use crate::i18n::{self, Locale};
 
 /// 托盘图标 id，重建菜单时按此取回托盘实例
@@ -21,19 +22,33 @@ pub fn open_settings_window(app: &AppHandle) -> tauri::Result<()> {
     // 已存在就前置，而不是再建一个：同 label 重复 build 会失败
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.set_title(texts.settings);
+        // 关闭窗口期间可能改过材质，重新套一次（幂等）。
+        // 排在 show 之前：清 WebView2 底色的那一步会触发整窗重绘。
+        mica::apply(&window, mica::stored_enabled(app), mica::stored_dark(app));
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(());
     }
 
     // 尺寸沿用系统标题栏时期的 800×600，min 项只防被拖到无法阅读
-    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("/settings".into()))
+    let window = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("/settings".into()))
         .center()
         .title(texts.settings)
         .inner_size(800.0, 600.0)
         .min_inner_size(640.0, 480.0)
         .decorations(false)
+        // 透明窗口是 Mica 的前提，只能在创建时定；不支持的旧系统不开，
+        // 免得白多一层合成
+        .transparent(mica::window_transparent())
+        // 先藏着建：套材质要清 WebView2 底色的那一步会触发整窗重绘，
+        // 窗口可见时做会先闪一下白
+        .visible(false)
         .build()?;
+
+    // 紧随 build 套材质：窗口此时还没露脸，材质生效得越早，露出的底色越少
+    mica::apply(&window, mica::stored_enabled(app), mica::stored_dark(app));
+    let _ = window.show();
+    let _ = window.set_focus();
 
     Ok(())
 }
@@ -51,12 +66,13 @@ pub fn open_upgrade_window(app: &AppHandle) -> tauri::Result<()> {
     // 表现就是「点了按钮没反应」
     if let Some(window) = app.get_webview_window("upgrade") {
         let _ = window.set_title(texts.update_window_title);
+        mica::apply(&window, mica::stored_enabled(app), mica::stored_dark(app));
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(());
     }
 
-    WebviewWindowBuilder::new(app, "upgrade", WebviewUrl::App("/upgrade".into()))
+    let window = WebviewWindowBuilder::new(app, "upgrade", WebviewUrl::App("/upgrade".into()))
         .center()
         .title(texts.update_window_title)
         .inner_size(700.0, 600.0)
@@ -65,7 +81,13 @@ pub fn open_upgrade_window(app: &AppHandle) -> tauri::Result<()> {
         .focused(true)
         .window_classname("quicklook-upgrade")
         .auto_resize()
+        .transparent(mica::window_transparent())
+        // 同上：套材质前不能露脸
+        .visible(false)
         .build()?;
+
+    mica::apply(&window, mica::stored_enabled(app), mica::stored_dark(app));
+    let _ = window.show();
 
     Ok(())
 }

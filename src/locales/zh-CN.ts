@@ -40,6 +40,7 @@ export default {
             support: '支持的格式',
             language: '语言',
             theme: '主题',
+            material: '窗口材质',
             code: '代码格式',
             video: '视频',
             cache: '缓存',
@@ -76,6 +77,15 @@ export default {
             currentDesc: '预览窗口标题栏的太阳 / 月亮按钮可快速切换明暗',
             followSystem: '（跟随系统）',
             note: '即时生效，无保存按钮；在预览窗口使用快捷切换后，可回到本页重新选择「跟随系统」。',
+        },
+        material: {
+            subtitle: '窗口背景使用 Windows 11 的 Mica 材质，透出桌面壁纸的柔和色调。',
+            toggle: '启用 Mica 材质',
+            toggleDesc: '关闭后窗口使用不透明纯色底，与旧版一致。',
+            toggleFailed: '切换窗口材质失败：{error}',
+            unsupported: '当前系统不支持',
+            unsupportedDesc: 'Mica 需要 Windows 11 22H2（内部版本 22621）或更高版本，当前系统只能使用纯色底。',
+            note: '材质只作用于窗口底与卡片，内容区仍是不透明底，保证图片与文档的可读性。',
         },
         support: {
             title: '支持的格式',

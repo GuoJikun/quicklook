@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import {
     Add16Regular,
     Code16Regular,
+    Color16Regular,
     Delete16Regular,
     Document16Regular,
     Folder16Regular,
@@ -22,6 +23,7 @@ import { getConfigStore } from '@/utils/store'
 import { readTextFile } from '@/utils'
 import { LOCALE_OPTIONS, currentLocale, setLocale, type LocaleCode } from '@/locales'
 import { useTheme, type ThemePreference } from '@/hooks/theme'
+import { useMica } from '@/hooks/mica'
 import WindowTitlebar from '@/components/window-titlebar.vue'
 import WindowResizeHandles from '@/components/window-resize-handles.vue'
 
@@ -29,16 +31,19 @@ const { t } = useI18n()
 // 主题初始化已收敛到 hooks/theme.ts 的模块作用域（由 main.ts 副作用导入），
 // 这里只取用响应式状态：设置页需要显示并改写用户偏好。
 const { preference, isDark } = useTheme()
+// 窗口材质同理：DWM 属性只有 Rust 侧改得动，这里只读状态 + 触发切换
+const { supported: micaSupported, enabled: micaEnabled, setMica } = useMica()
 
 /* ---------------- 左导航 ---------------- */
 
-type SectionKey = 'language' | 'theme' | 'support' | 'code' | 'video' | 'cache' | 'log' | 'about'
+type SectionKey = 'language' | 'theme' | 'material' | 'support' | 'code' | 'video' | 'cache' | 'log' | 'about'
 
 /* 导航图标统一取自 @vicons/fluent（16 网格、填充式），不再手绘描边 SVG：
    手绘 1.3px 的笔画与同排 Fluent 图标的视觉重量差一档，切页时最明显。 */
 const ICONS: Record<SectionKey, Component> = {
     language: LocalLanguage16Regular,
     theme: WeatherMoon16Regular,
+    material: Color16Regular,
     support: Folder16Regular,
     code: Code16Regular,
     video: Video16Regular,
@@ -59,6 +64,7 @@ const navGroups = computed(() => {
             items: [
                 { key: 'language', label: t('settings.nav.language') },
                 { key: 'theme', label: t('settings.nav.theme') },
+                { key: 'material', label: t('settings.nav.material') },
             ],
         },
         {
@@ -95,6 +101,7 @@ const pageTitle = computed(() => {
     const titles: Record<SectionKey, string> = {
         language: t('settings.nav.language'),
         theme: t('settings.nav.theme'),
+        material: t('settings.nav.material'),
         support: t('settings.support.title'),
         code: t('settings.customCode.title'),
         video: t('settings.video.title'),
@@ -221,6 +228,25 @@ const effectiveTheme = computed(
         (isDark.value ? t('settings.theme.modeDark') : t('settings.theme.modeLight')) +
         (preference.value === 'auto' ? t('settings.theme.followSystem') : ''),
 )
+
+/* ---------------- 窗口材质 ---------------- */
+
+const micaBusy = ref(false)
+const micaError = ref('')
+
+async function toggleMica() {
+    if (micaBusy.value || !micaSupported.value) return
+    micaBusy.value = true
+    micaError.value = ''
+    try {
+        await setMica(!micaEnabled.value)
+        flashSaved()
+    } catch (e) {
+        micaError.value = t('settings.material.toggleFailed', { error: String(e) })
+    } finally {
+        micaBusy.value = false
+    }
+}
 
 /* ---------------- 日志级别 ---------------- */
 
@@ -539,7 +565,34 @@ onUnmounted(() => {
                         <p class="st-note">{{ t('settings.theme.note') }}</p>
                     </template>
 
-                    <!-- 3 支持的格式 -->
+                    <!-- 3 窗口材质 -->
+                    <template v-else-if="activeSection === 'material'">
+                        <p class="st-subtitle">{{ t('settings.material.subtitle') }}</p>
+                        <div class="st-card">
+                            <div class="st-row">
+                                <div class="st-row-txt">
+                                    <div class="st-row-t">{{ t('settings.material.toggle') }}</div>
+                                    <div class="st-row-d">{{ t('settings.material.toggleDesc') }}</div>
+                                    <div v-if="micaError" class="st-inline is-error">{{ micaError }}</div>
+                                </div>
+                                <div class="st-row-ctl">
+                                    <span v-if="!micaSupported" class="st-muted">{{ t('settings.material.unsupported') }}</span>
+                                    <button
+                                        type="button"
+                                        class="st-switch"
+                                        role="switch"
+                                        :aria-checked="micaEnabled"
+                                        :aria-label="t('settings.material.toggle')"
+                                        :disabled="!micaSupported || micaBusy"
+                                        @click="toggleMica"
+                                    ></button>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="st-note">{{ micaSupported ? t('settings.material.note') : t('settings.material.unsupportedDesc') }}</p>
+                    </template>
+
+                    <!-- 4 支持的格式 -->
                     <template v-else-if="activeSection === 'support'">
                         <p class="st-subtitle st-subtitle-row">
                             <span>{{ t('settings.support.description') }}</span>
@@ -560,7 +613,7 @@ onUnmounted(() => {
                         </div>
                     </template>
 
-                    <!-- 4 自定义代码格式 -->
+                    <!-- 5 自定义代码格式 -->
                     <template v-else-if="activeSection === 'code'">
                         <p class="st-subtitle">{{ t('settings.customCode.description') }}</p>
                         <div class="st-card">
@@ -596,7 +649,7 @@ onUnmounted(() => {
                         <p class="st-note">{{ t('settings.common.instant') }}</p>
                     </template>
 
-                    <!-- 5 视频 -->
+                    <!-- 6 视频 -->
                     <template v-else-if="activeSection === 'video'">
                         <p class="st-subtitle">{{ t('settings.video.description') }}</p>
                         <div v-if="useLocalFfmpeg" class="st-infobar">
@@ -651,7 +704,7 @@ onUnmounted(() => {
                         <p class="st-note">{{ t('settings.common.instant') }}</p>
                     </template>
 
-                    <!-- 6 缓存 -->
+                    <!-- 7 缓存 -->
                     <template v-else-if="activeSection === 'cache'">
                         <p class="st-subtitle">{{ t('settings.cache.description') }}</p>
                         <div class="st-card">
@@ -694,7 +747,7 @@ onUnmounted(() => {
                         </div>
                     </template>
 
-                    <!-- 7 日志 -->
+                    <!-- 8 日志 -->
                     <template v-else-if="activeSection === 'log'">
                         <p class="st-subtitle">{{ t('settings.log.description') }}</p>
                         <div class="st-card">
@@ -719,7 +772,7 @@ onUnmounted(() => {
                         <p class="st-note">{{ t('settings.common.instant') }}</p>
                     </template>
 
-                    <!-- 8 关于 -->
+                    <!-- 9 关于 -->
                     <template v-else>
                         <p class="st-subtitle">{{ t('settings.about.description') }}</p>
                         <div class="st-card st-identity">
@@ -764,7 +817,8 @@ onUnmounted(() => {
     flex-direction: column;
     height: 100vh;
     overflow: hidden;
-    background: var(--color-bg);
+    /* 窗口底：开启 Mica 时透明，把底色让给 DWM 的材质 */
+    background: var(--color-window-bg);
     color: var(--color-text-primary);
     font-family: inherit;
 }
@@ -979,7 +1033,8 @@ onUnmounted(() => {
     margin-bottom: 16px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    background: var(--color-surface);
+    /* 开启 Mica 时由 --color-card-bg 变成半透明，见 assets/var.css */
+    background: var(--color-card-bg);
 }
 
 .st-row {
@@ -1155,6 +1210,11 @@ onUnmounted(() => {
             transform: translateX(20px);
             background: var(--btn-primary-text);
         }
+    }
+
+    &:disabled {
+        opacity: 0.45;
+        cursor: default;
     }
 }
 

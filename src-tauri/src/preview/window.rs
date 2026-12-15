@@ -119,6 +119,12 @@ impl PreviewFile {
                 navigate_to(&window, &route.to_url());
                 let _ = window.set_size(tauri::LogicalSize::new(width, height));
                 let _ = window.center();
+                // 窗口隐藏期间可能改过材质设置，重新套一次（幂等）
+                crate::helper::mica::apply(
+                    &window,
+                    crate::helper::mica::stored_enabled(&app),
+                    crate::helper::mica::stored_dark(&app),
+                );
                 let _ = window.show();
                 let _ = window.set_focus();
             },
@@ -133,6 +139,10 @@ impl PreviewFile {
                         .auto_resize()
                         .inner_size(width, height)
                         .min_inner_size(300.0, 200.0)
+                        // 透明是 Mica 的前提，只能在创建时决定
+                        .transparent(crate::helper::mica::window_transparent())
+                        // 套材质前不能露脸（清 WebView2 底色会触发整窗重绘）
+                        .visible(false)
                         .on_page_load(move |window, payload| {
                             let cur_path = payload.url().path();
                             if cur_path == "/preview" && payload.event() == PageLoadEvent::Finished
@@ -147,6 +157,12 @@ impl PreviewFile {
                         .visible_on_all_workspaces(true)
                         .build();
                 if let Ok(preview) = result {
+                    // 赶在 on_page_load 的 show 之前套上材质，否则开窗第一帧是纯色底
+                    crate::helper::mica::apply(
+                        &preview,
+                        crate::helper::mica::stored_enabled(&app),
+                        crate::helper::mica::stored_dark(&app),
+                    );
                     let _ = preview.show();
                 }
             },
