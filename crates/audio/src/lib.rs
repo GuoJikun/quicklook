@@ -84,8 +84,9 @@ pub fn parse_lrc(path: &str) -> Result<Lrc, QuickLookError> {
     };
 
     for line in lrc_content.lines() {
+        let line = line.trim();
         // 匹配标题
-        if line.trim().starts_with("[ti:") {
+        if line.starts_with("[ti:") {
             let title = line
                 .trim_start_matches("[ti:")
                 .trim_end_matches(']')
@@ -95,7 +96,7 @@ pub fn parse_lrc(path: &str) -> Result<Lrc, QuickLookError> {
             continue;
         }
         // 匹配偏移
-        if line.trim().starts_with("[offset:") {
+        if line.starts_with("[offset:") {
             if let Ok(offset) = line
                 .trim_start_matches("[offset:")
                 .trim_end_matches(']')
@@ -107,20 +108,41 @@ pub fn parse_lrc(path: &str) -> Result<Lrc, QuickLookError> {
             continue;
         }
 
-        let (time_part, lyric_text) = match line.trim().split_once(']') {
-            Some((t, text)) => (t.trim_start_matches('['), text.trim().to_string()),
-            None => continue,
-        };
+        // 一行可以带多个时间标签，例如 `[00:01.00][01:02.50]副歌`，
+        // 每个标签都对应一条歌词；歌词正文是最后一个标签之后的内容。
+        let mut rest = line;
+        let mut timestamps = Vec::new();
+        while let Some(stripped) = rest.strip_prefix('[') {
+            let Some((time_part, after)) = stripped.split_once(']') else {
+                break;
+            };
+            let Some(timestamp) = parse_timestamp(time_part) else {
+                break;
+            };
+            timestamps.push(timestamp);
+            rest = after;
+        }
+        if timestamps.is_empty() {
+            continue;
+        }
 
-        let mut lrc_line = LrcLine { timestamp: 0, text: lyric_text };
-        if let Some((min_str, sec_str)) = time_part.split_once(':')
-            && let (Ok(min), Ok(sec)) = (min_str.parse::<u64>(), sec_str.parse::<f64>())
-        {
-            let total_millis = min * 60_000 + (sec * 1000.0) as u64;
-            lrc_line.timestamp = total_millis;
-            lrc.content.push(lrc_line);
+        let lyric_text = rest.trim().to_string();
+        for timestamp in timestamps {
+            lrc.content
+                .push(LrcLine { timestamp, text: lyric_text.clone() });
         }
     }
     lrc.content.sort_by_key(|k| k.timestamp);
     Ok(lrc)
+}
+
+/// 解析 `mm:ss` / `mm:ss.xx` 形式的时间标签，失败返回 `None`
+fn parse_timestamp(time_part: &str) -> Option<u64> {
+    let (min_str, sec_str) = time_part.split_once(':')?;
+    let min = min_str.parse::<u64>().ok()?;
+    let sec = sec_str.parse::<f64>().ok()?;
+    if !sec.is_finite() || sec < 0.0 {
+        return None;
+    }
+    Some(min * 60_000 + (sec * 1000.0) as u64)
 }

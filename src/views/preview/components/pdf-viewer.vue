@@ -175,7 +175,8 @@ const pageAtOffset = (y: number) => {
     let ans = 0
     while (lo <= hi) {
         const mid = (lo + hi) >> 1
-        if (tops[mid] <= y) {
+        const top = tops[mid]
+        if (top !== undefined && top <= y) {
             ans = mid
             lo = mid + 1
         } else {

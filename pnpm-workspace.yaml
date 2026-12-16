@@ -1,15 +1,23 @@
 allowBuilds:
-  '@sentry/cli': true
-  core-js: true
-  es5-ext: true
-  esbuild: true
-minimumReleaseAgeExclude:
-  - '@tauri-apps/plugin-log@2.10.2'
-  - '@tauri-apps/plugin-opener@2.7.3'
-  - '@tauri-apps/plugin-store@2.5.1'
-onlyBuiltDependencies:
-  - '@sentry/cli'
-  - core-js
-  - es5-ext
-  - esbuild
-  - vue-demi
+  '@parcel/watcher': true
+  core-js: false
+  es5-ext: false
+overrides:
+  'vue': 'rc'
+  '@vue/compiler-core': 'rc'
+  '@vue/compiler-dom': 'rc'
+  '@vue/compiler-sfc': 'rc'
+  '@vue/compiler-ssr': 'rc'
+  '@vue/compiler-vapor': 'rc'
+  '@vue/reactivity': 'rc'
+  '@vue/runtime-core': 'rc'
+  '@vue/runtime-dom': 'rc'
+  '@vue/runtime-vapor': 'rc'
+  '@vue/server-renderer': 'rc'
+  '@vue/shared': 'rc'
+  '@vue/compat': 'rc'
+  'typescript': 'npm:typescript-native-bridge@latest'
+
+peerDependencyRules:
+  allowAny:
+    - 'vue'

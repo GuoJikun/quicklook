@@ -357,7 +357,7 @@ function toggleWireframe() {
 
 function cycleBackground() {
     const next = (BACKGROUNDS.indexOf(background.value) + 1) % BACKGROUNDS.length
-    background.value = BACKGROUNDS[next]
+    background.value = BACKGROUNDS[next] ?? 'grid'
 }
 
 async function openByDefault() {

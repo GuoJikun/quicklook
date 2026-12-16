@@ -88,13 +88,13 @@ function buildFvarTable(axes: AxisEntry[]): number[] {
 }
 
 function buildHeadTable(unitsPerEm: number): number[] {
-    const head = new Array<number>(54).fill(0)
+    const head = Array.from({ length: 54 }, () => 0)
     head.splice(18, 2, ...u16(unitsPerEm))
     return head
 }
 
 function buildMaxpTable(numGlyphs: number): number[] {
-    return [...u32(0x00010000), ...u16(numGlyphs), ...new Array<number>(26).fill(0)]
+    return [...u32(0x00010000), ...u16(numGlyphs), ...Array.from({ length: 26 }, () => 0)]
 }
 
 interface FontOptions {

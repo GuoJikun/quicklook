@@ -75,7 +75,6 @@
 - [markdown-it-katex](https://github.com/waylonflinn/markdown-it-katex) — 数学公式
 - [markdown-it-table-of-contents](https://github.com/Oktavilla/markdown-it-table-of-contents) — TOC
 - [markdown-it-task-lists](https://github.com/revin/markdown-it-task-lists) — 任务列表
-- [markdown-it-toc-and-anchor](https://github.com/medfreeman/markdown-it-toc-and-anchor) — TOC + 锚点
 
 **代码高亮**
 

@@ -1,24 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-/* eslint-disable @typescript-eslint/ban-ts-comment */
-// @ts-expect-error
 import markwondItContainer from 'markdown-it-container'
-import type { RenderRule } from 'markdown-it/lib/renderer.mjs'
-import type MarkdownIt from 'markdown-it'
+import type { RendererRule } from 'markdown-it'
+import type { MarkdownIt } from 'markdown-it'
 
-type ContainerArgs = [typeof markwondItContainer, string, { render: RenderRule }]
+type ContainerArgs = [typeof markwondItContainer, string, { render: RendererRule }]
 
 function createContainer(klass: string, defaultTitle: string, md: MarkdownIt): ContainerArgs {
     return [
         markwondItContainer,
         klass,
         {
-            render(tokens: any, idx: any, _options, env: { references?: any }) {
+            render(tokens: any, idx: any, _options, env: { references?: any } | undefined) {
                 const token = tokens[idx]
                 const info = token.info.trim().slice(klass.length).trim()
                 const attrs = md.renderer.renderAttrs(token)
                 if (token.nesting === 1) {
                     const title = md.renderInline(info || defaultTitle, {
-                        references: env.references,
+                        references: env?.references,
                     })
                     if (klass === 'details')
                         return `<details class="${klass} custom-block"${attrs}><summary>${title}</summary>\n`

@@ -80,11 +80,8 @@ const resetSelectionStateClass = function (this: { rootElement?: HTMLElement; co
 }
 const activeSheet = computed({
     get: () => {
-        if (name.value === null && props.data) {
-            return props.data[0].name
-        } else {
-            return name.value
-        }
+        if (name.value !== null) return name.value
+        return props.data?.[0]?.name ?? null
     },
     set(val: string) {
         name.value = val

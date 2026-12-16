@@ -4000,7 +4000,6 @@ dependencies = [
  "quicklook-error",
  "ruzstd",
  "serde",
- "serde_json",
  "sevenz-rust",
  "tar",
  "unrar-ng",

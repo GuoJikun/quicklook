@@ -109,7 +109,7 @@ describe('源码中的文案键', () => {
             const source = readFileSync(file, 'utf-8')
             for (const match of source.matchAll(/\bt\(\s*'([^']+)'/g)) {
                 const key = match[1]
-                if (!zhKeys.includes(key) && !missing.includes(key)) {
+                if (key && !zhKeys.includes(key) && !missing.includes(key)) {
                     missing.push(key)
                 }
             }
@@ -131,7 +131,8 @@ describe('源码中的文案键', () => {
         for (const file of keyFiles) {
             const source = readFileSync(file, 'utf-8')
             for (const match of source.matchAll(PATTERN)) {
-                collected.push({ file: file.replace(SRC_ROOT, ''), key: match[1] })
+                const key = match[1]
+                if (key) collected.push({ file: file.replace(SRC_ROOT, ''), key })
             }
         }
 

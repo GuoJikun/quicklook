@@ -27,10 +27,10 @@ Windows 文件快速预览工具（Tauri v2：Rust 后端 + Vue 3 前端）。
 
 Vite 默认端口 6688（`vite.config.ts`）。Tauri 开发模式连接 `http://localhost:6688`。
 
-## 工具链版本锁定（Volta）
+## 工具链版本锁定（mise）
 
-- Node 24.21.0
-- pnpm 11.28.5
+- Node 26
+- pnpm 12
 
 ## Rust 格式化
 

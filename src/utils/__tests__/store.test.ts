@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { loadMock } = vi.hoisted(() => ({ loadMock: vi.fn() }))
+const { loadMock } = vi.hoisted(() => ({ loadMock: vi.fn<(...args: unknown[]) => unknown>() }))
 
 vi.mock('@tauri-apps/plugin-store', () => ({
     load: loadMock,
@@ -14,7 +14,7 @@ beforeEach(() => {
 
 describe('getConfigStore', () => {
     it('并发调用只真正 load 一次，复用同一个实例', async () => {
-        const store = { get: vi.fn() }
+        const store = { get: vi.fn<(...args: unknown[]) => unknown>() }
         loadMock.mockResolvedValue(store)
 
         const { getConfigStore } = await import('../store')
@@ -26,7 +26,7 @@ describe('getConfigStore', () => {
     })
 
     it('加载失败后可以重试，不会把 rejected Promise 永久缓存', async () => {
-        const store = { get: vi.fn() }
+        const store = { get: vi.fn<(...args: unknown[]) => unknown>() }
         loadMock
             .mockRejectedValueOnce(new Error('ipc failed'))
             .mockResolvedValueOnce(store)

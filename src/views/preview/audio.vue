@@ -163,7 +163,7 @@ const nudgeVolume = (delta: number) => {
 
 const cycleRate = () => {
     const index = RATE_OPTIONS.indexOf(rate.value)
-    rate.value = RATE_OPTIONS[(index + 1) % RATE_OPTIONS.length]
+    rate.value = RATE_OPTIONS[(index + 1) % RATE_OPTIONS.length] ?? rate.value
     if (player.value) player.value.playbackRate = rate.value
 }
 
@@ -185,7 +185,8 @@ const syncLyrics = (time: number) => {
     const ms = time * 1000
     let index = -1
     for (let i = lines.length - 1; i >= 0; i -= 1) {
-        if (lines[i].time <= ms) {
+        const line = lines[i]
+        if (line && line.time <= ms) {
             index = i
             break
         }

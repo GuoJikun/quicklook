@@ -90,7 +90,7 @@ winget install --id GuoJikun.QuickLook -e
 
 - **Rust**：<https://www.rust-lang.org/tools/install>
 - **Tauri 前置依赖**：<https://tauri.app/start/prerequisites/>
-- **Node.js**：<https://nodejs.org/>（项目通过 [Volta](https://volta.sh/) 锁定 Node 24.21.0、pnpm 11.28.5，推荐安装 Volta 后自动生效）
+- **Node.js**：<https://nodejs.org/>（项目通过 [mise](https://mise.jdx.dev/) 锁定 Node 26、pnpm 12，推荐安装 mise 后自动生效）
 
 ### 拉取与运行
 

@@ -1,4 +1,4 @@
-import type MarkdownIt from 'markdown-it'
+import type { MarkdownIt } from 'markdown-it'
 
 export interface Options {
     codeCopyButtonTitle: string
@@ -7,9 +7,9 @@ export interface Options {
 
 export function preWrapperPlugin(md: MarkdownIt, options: Options) {
     const fence = md.renderer.rules.fence!
-    md.renderer.rules.fence = (...args) => {
-        const [tokens, idx] = args
+    md.renderer.rules.fence = (tokens, idx, mdOptions, env, self) => {
         const token = tokens[idx]
+        if (!token) return ''
 
         // remove title from info
         token.info = token.info.replace(/\[.*\]/, '')
@@ -22,7 +22,7 @@ export function preWrapperPlugin(md: MarkdownIt, options: Options) {
         return (
             `<div class="language-${lang}${getAdaptiveThemeMarker(options)}${active}">` +
             `<span class="lang">${lang}</span>` +
-            fence(...args) +
+            fence(tokens, idx, mdOptions, env, self) +
             '</div>'
         )
     }

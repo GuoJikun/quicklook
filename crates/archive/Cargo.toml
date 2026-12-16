@@ -16,7 +16,6 @@ crate-type = ["rlib"]
 [dependencies]
 quicklook-error = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
 chrono = { workspace = true }
 zip = { version = "8.6.0", features = [] }
 tar = "0.4.46"
