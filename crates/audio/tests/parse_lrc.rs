@@ -69,6 +69,20 @@ fn skips_malformed_lines() {
 }
 
 #[test]
+fn expands_multiple_timestamps_on_one_line() {
+    let path = write_lrc("multi", "[00:01.00][01:02.50]chorus\n");
+
+    let lrc = parse_lrc(&path).unwrap();
+    assert_eq!(lrc.content.len(), 2);
+    assert_eq!(lrc.content[0].timestamp, 1000);
+    assert_eq!(lrc.content[0].text, "chorus");
+    assert_eq!(lrc.content[1].timestamp, 62_500);
+    assert_eq!(lrc.content[1].text, "chorus");
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn missing_file_returns_empty_result() {
     let path = std::env::temp_dir()
         .join("quicklook-audio-test-missing.lrc")
