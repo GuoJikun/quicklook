@@ -142,11 +142,11 @@ jobs:
       - name: setup pnpm
         uses: pnpm/action-setup@v2
         with:
-          version: 11
+          version: 12
       - name: setup node
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
       - name: Install frontend dependencies
         run: pnpm install
