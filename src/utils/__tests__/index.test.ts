@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@tauri-apps/api/window', () => ({
     Window: {
-        getByLabel: vi.fn(),
+        getByLabel: vi.fn<(...args: unknown[]) => unknown>(),
     },
 }))
 
 vi.mock('@tauri-apps/plugin-fs', () => ({
-    readFile: vi.fn(),
+    readFile: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }))
 
 import { Window } from '@tauri-apps/api/window'

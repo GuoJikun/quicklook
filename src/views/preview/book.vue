@@ -259,10 +259,11 @@ async function loadEpubChapter(path: string, index: number, fragment: string | n
         if (seq !== chapterLoadSeq) return;
         error.value = (e as Error)?.message || String(e);
     } finally {
-        if (seq !== chapterLoadSeq) return;
-        loading.value = false;
-        await nextTick();
-        updateIframeSrcdoc();
+        if (seq === chapterLoadSeq) {
+            loading.value = false;
+            await nextTick();
+            updateIframeSrcdoc();
+        }
     }
 }
 

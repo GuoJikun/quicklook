@@ -99,7 +99,9 @@ const LANG_EN_US = 0x409
 function decodeUtf16(bytes: Uint8Array, start: number, length: number): string {
     let out = ''
     for (let i = 0; i + 1 < length; i += 2) {
-        out += String.fromCharCode((bytes[start + i] << 8) | bytes[start + i + 1])
+        const hi = bytes[start + i] ?? 0
+        const lo = bytes[start + i + 1] ?? 0
+        out += String.fromCharCode((hi << 8) | lo)
     }
     return out
 }
@@ -108,7 +110,7 @@ function decodeUtf16(bytes: Uint8Array, start: number, length: number): string {
 function decodeMacRoman(bytes: Uint8Array, start: number, length: number): string {
     let out = ''
     for (let i = 0; i < length; i++) {
-        out += String.fromCharCode(bytes[start + i])
+        out += String.fromCharCode(bytes[start + i] ?? 0)
     }
     return out
 }
@@ -135,7 +137,7 @@ function readNameRecords(reader: Reader, table: TableRecord, bytes: Uint8Array):
                 ? decodeUtf16(bytes, offset, length)
                 : decodeMacRoman(bytes, offset, length)
         )
-            .replace(/\u0000/g, '')
+            .replaceAll('\u0000', '')
             .trim()
 
         if (value) records.push({ platformID, languageID, nameID, value })
@@ -173,17 +175,19 @@ function pickName(records: NameRecord[], ids: number[], lang: 'zh' | 'en'): stri
         const candidates = records.filter(r => r.nameID === id)
         if (!candidates.length) continue
         candidates.sort((a, b) => rank(b, lang) - rank(a, lang))
-        return candidates[0].value
+        return candidates[0]?.value ?? ''
     }
     return ''
 }
 
 /** "Version 2.004" → 2.004；部分厂商还会在后面接 `;构建号`，一并去掉 */
 function normalizeVersion(raw: string): string {
-    return raw
-        .replace(/^version\s*/i, '')
-        .split(';')[0]
-        .trim()
+    return (
+        raw
+            .replace(/^version\s*/i, '')
+            .split(';')[0]
+            ?.trim() ?? ''
+    )
 }
 
 /**

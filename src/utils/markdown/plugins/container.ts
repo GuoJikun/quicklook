@@ -1,6 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-/* eslint-disable @typescript-eslint/ban-ts-comment */
-// @ts-expect-error
 import markwondItContainer from 'markdown-it-container'
 import type { RendererRule } from 'markdown-it'
 import type { MarkdownIt } from 'markdown-it'
