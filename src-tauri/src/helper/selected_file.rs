@@ -430,20 +430,22 @@ impl Selected {
                     }
                 }
 
-                if let Ok(display_name) = shell_item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) {
+                // 优先取真实文件系统路径；DESKTOPABSOLUTEPARSING 在部分
+                // 虚拟位置会返回 `::{GUID}` 形式，预览端无法打开。
+                if let Ok(display_name) = shell_item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    log::debug!("display_name: {:?}", display_name);
                     let tmp = display_name.to_string();
                     if tmp.is_err() {
+                        log::debug!("display_name error: {:?}", tmp.err());
                         continue;
                     }
                     target_path = tmp.unwrap();
                     break;
                 }
 
-                if let Ok(display_name) = shell_item.GetDisplayName(SIGDN_FILESYSPATH) {
-                    log::debug!("display_name: {:?}", display_name);
+                if let Ok(display_name) = shell_item.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) {
                     let tmp = display_name.to_string();
                     if tmp.is_err() {
-                        log::debug!("display_name error: {:?}", tmp.err());
                         continue;
                     }
                     target_path = tmp.unwrap();
