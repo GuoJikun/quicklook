@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.1.0 (2026-12-16)
+
+**更新内容**
+
+* feat(window): 接入 Windows 11 Mica 窗口材质，设置页新增「窗口材质」开关，支持随应用主题切换亮/暗版
+* feat: 升级前端基础依赖——Vue 3.6 RC、Vite 8（Rolldown）、Vitest 5、TypeScript 6（native bridge）、Pinia 4、Vue Router 5、Vue I18n 11
+* feat: 代码检查与格式化切换为 Oxlint + Oxfmt，移除 Prettier 与旧 ESLint 配置
+* feat(audio): LRC 歌词支持将单行内的多个时间标签展开为多条歌词
+* fix(audio): 修正音频比特率获取逻辑，移除不必要的换算
+* fix(preview): 修复 Excel 无工作表时的空数据异常，文件选择结果优先解析真实文件系统路径
+* fix(preview): 迁移至 markdown-it-anchor，保留标题锚点跳转且不插入可见锚点符号
+* fix(preview): 补充严格数组索引检查下的边界保护，覆盖音频、PDF、3D 模型与电子书预览
+* chore(deps): 升级 Tauri 至 2.13.1 及相关插件至最新稳定版
+* chore: 新增 mise.toml 并将工具链统一至 Node 26 / pnpm 12，CI 与文档同步更新
+* chore: 清理未使用的 serde_json 依赖、失效的 @ts-expect-error 与 lint 告警
+
 ## v1.0.0 (2026-11-05)
 
 **更新内容**
