@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { Copy16Regular, List16Regular } from '@vicons/fluent'
 import type { Store } from '@tauri-apps/plugin-store'
-import type MarkdownIt from 'markdown-it'
+import type { MarkdownIt } from 'markdown-it'
 import LayoutPreview from '@/components/layout-preview.vue'
 import MdViewer from '@/components/md-viewer/index.vue'
 import type { FileInfo } from '@/utils/typescript'
@@ -83,7 +83,7 @@ const persist = async (key: string, value: unknown) => {
 
 const findHeading = (id: string) => docRef.value?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`) ?? null
 
-/** 从渲染结果里收回标题清单，id 由 markdown-it-toc-and-anchor 写入 */
+/** 从渲染结果里收回标题清单，id 由 markdown-it-anchor 写入 */
 const buildToc = () => {
     const root = docRef.value
     if (!root) {

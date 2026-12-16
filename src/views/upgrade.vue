@@ -11,7 +11,7 @@ import MdViewer from '@/components/md-viewer/index.vue'
 import WindowTitlebar from '@/components/window-titlebar.vue'
 import { createMd } from '@/utils/markdown/index'
 import { formatBytes } from '@/utils/index'
-import type MarkdownIt from 'markdown-it'
+import type { MarkdownIt } from 'markdown-it'
 
 const { t } = useI18n()
 

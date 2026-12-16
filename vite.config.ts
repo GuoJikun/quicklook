@@ -86,8 +86,12 @@ export default defineConfig(({ mode, command }) => {
             sourcemap: true,
             rollupOptions: {
                 output: {
-                    manualChunks: {
-                        vendor: ["vue", "vue-router", "pinia"],
+                    // rolldown 仅支持函数形式的 manualChunks，对象形式会在构建时报
+                    // "manualChunks is not a function"
+                    manualChunks(id) {
+                        if (/[\\/]node_modules[\\/](vue|vue-router|pinia|@vue)[\\/]/.test(id)) {
+                            return "vendor";
+                        }
                     },
                 },
             },
@@ -96,7 +100,16 @@ export default defineConfig(({ mode, command }) => {
             host: true,
             port: 6688,
             watch: {
-                ignored: ["**/target/**", "src-tauri/**"],
+                ignored: [
+                    "**/target/**",
+                    "**/src-tauri/**",
+                    "**/crates/**",
+                    "**/design/**",
+                    "**/node_modules/**",
+                    "**/dist/**",
+                    "**/.agents/**",
+                    "**/.ffmpeg-build/**",
+                ],
             },
         },
     };
