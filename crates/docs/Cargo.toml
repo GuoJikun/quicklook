@@ -22,10 +22,12 @@ quicklook-cache = { workspace = true }
 quicklook-error = { workspace = true }
 # PDF rendering
 pdfium-render = "0.9"
-image = { workspace = true, features = ["webp"] }
+image = { workspace = true, features = ["webp", "tiff"] }
 # PPTX read-only parsing
 zip = "8.6.0"
 roxmltree = "0.21"
+# EMF/WMF 矢量图转 SVG
+emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 
 [features]
 default = ["excel", "csv", "docx", "pdf", "pptx"]

@@ -51,6 +51,32 @@
     height: 100%;
 }
 
+.pptx-notes {
+    flex: none;
+    width: 260px;
+    height: 100%;
+    padding: 10px 12px;
+    box-sizing: border-box;
+    overflow-y: auto;
+    background: color-mix(in srgb, var(--color-bg) 94%, transparent);
+    backdrop-filter: blur(14px);
+    border-left: 1px solid var(--color-divider);
+    box-shadow: -8px 0 18px -10px rgba(0, 0, 0, 0.18);
+    font-size: var(--font-xs);
+    line-height: 1.6;
+    color: var(--color-text-secondary);
+}
+
+.pptx-notes-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pptx-notes-empty {
+    margin: 0;
+    color: var(--color-text-tertiary);
+}
+
 .pptx-toc {
     position: relative;
     flex: none;

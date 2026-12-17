@@ -128,6 +128,24 @@ fn slide_xml() -> String {
           </p:spPr>
         </p:sp>
       </p:grpSp>
+      <p:grpSp>
+        <p:nvGrpSpPr><p:cNvPr id="10" name="FillGroup"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr>
+          <a:xfrm>
+            <a:off x="3000000" y="1000000"/><a:ext cx="200" cy="200"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="200" cy="200"/>
+          </a:xfrm>
+          <a:solidFill><a:srgbClr val="123456"/></a:solidFill>
+        </p:grpSpPr>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="11" name="GroupFillChild"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr>
+            <a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+            <a:grpFill/>
+          </p:spPr>
+        </p:sp>
+      </p:grpSp>
       <p:pic>
         <p:nvPicPr><p:cNvPr id="6" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
         <p:blipFill>
@@ -238,6 +256,11 @@ fn notes_xml() -> String {
         <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
         <p:spPr/>
         <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>备注内容</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Slide Number"/><p:cNvSpPr/><p:nvPr><p:ph type="sldNum" idx="10"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld type="slidenum"><a:t>1</a:t></a:fld></a:p></p:txBody>
       </p:sp>
     </p:spTree>
   </p:cSld>
@@ -379,6 +402,12 @@ fn parses_minimal_pptx_with_inheritance_media_and_notes() {
         Some(PptxFill::Solid { ref color }) if color == "#FF0000"
     ));
 
+    let group_fill_child = slide.nodes.iter().find(|n| n.id == "11").unwrap();
+    assert!(matches!(
+        group_fill_child.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#123456"
+    ));
+
     let pic = slide.nodes.iter().find(|n| n.id == "6").unwrap();
     assert_eq!(pic.node_type, PptxNodeType::Picture);
     assert_eq!(pic.source_part.as_deref(), Some("ppt/media/image1.png"));
@@ -387,6 +416,17 @@ fn parses_minimal_pptx_with_inheritance_media_and_notes() {
         std::path::Path::new(src).is_file(),
         "missing extracted media: {src}"
     );
+    let media_name = std::path::Path::new(src)
+        .file_name()
+        .expect("media filename")
+        .to_string_lossy()
+        .to_string();
+    assert!(
+        media_name.ends_with(".png"),
+        "unexpected media name: {media_name}"
+    );
+    assert_eq!(media_name.len(), 64 + ".png".len());
+    assert!(media_name[..64].chars().all(|c| c.is_ascii_hexdigit()));
     let crop = pic.crop.unwrap();
     assert!((crop.l - 0.1).abs() < 1e-9);
     assert_eq!((crop.t, crop.r, crop.b), (0.0, 0.0, 0.0));
@@ -437,4 +477,91 @@ fn rejects_non_zip_and_old_ppt() {
     let err = read_pptx(&enc.to_string_lossy()).unwrap_err();
     assert!(matches!(err, QuickLookError::PptxEncrypted));
     let _ = std::fs::remove_file(&enc);
+}
+
+#[test]
+fn keeps_placeholder_when_one_slide_fails_to_parse() {
+    let pres = format!(
+        r#"<p:presentation xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+             <p:sldIdLst>
+               <p:sldId id="256" r:id="rId1"/>
+               <p:sldId id="257" r:id="rId3"/>
+             </p:sldIdLst>
+             <p:sldSz cx="9144000" cy="6858000"/>
+           </p:presentation>"#
+    );
+    let pres_rels = format!(
+        r#"<Relationships xmlns="{NS_REL}">
+             <Relationship Id="rId1" Type="{REL_BASE}/slide" Target="slides/slide1.xml"/>
+             <Relationship Id="rId2" Type="{REL_BASE}/theme" Target="theme/theme1.xml"/>
+             <Relationship Id="rId3" Type="{REL_BASE}/slide" Target="slides/slide2.xml"/>
+           </Relationships>"#
+    );
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("_rels/.rels".to_string(), root_rels().into_bytes()),
+        ("ppt/presentation.xml".to_string(), pres.into_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels".to_string(),
+            pres_rels.into_bytes(),
+        ),
+        ("ppt/theme/theme1.xml".to_string(), theme_xml().into_bytes()),
+        (
+            "ppt/slides/slide1.xml".to_string(),
+            slide_xml().into_bytes(),
+        ),
+        (
+            "ppt/slides/_rels/slide1.xml.rels".to_string(),
+            slide_rels().into_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml".to_string(),
+            layout_xml().into_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(),
+            layout_rels().into_bytes(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml".to_string(),
+            master_xml().into_bytes(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(),
+            master_rels().into_bytes(),
+        ),
+        (
+            "ppt/notesSlides/notesSlide1.xml".to_string(),
+            notes_xml().into_bytes(),
+        ),
+        (
+            "ppt/slides/slide2.xml".to_string(),
+            b"<p:sld>not valid xml".to_vec(),
+        ),
+    ];
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    for (name, bytes) in files {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    let bytes = writer.finish().unwrap().into_inner();
+    let path = std::env::temp_dir().join(format!(
+        "quicklook-pptx-two-slides-{}-{}.pptx",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, bytes).unwrap();
+
+    let deck = read_pptx(&path.to_string_lossy()).unwrap();
+    assert_eq!(deck.slides.len(), 2);
+    assert!(!deck.slides[0].nodes.is_empty());
+    assert_eq!(deck.slides[1].index, 1);
+    assert!(deck.slides[1].nodes.is_empty());
+    assert!(deck.warnings.iter().any(|w| w.contains("第 2 页")));
+
+    let _ = std::fs::remove_file(&path);
 }

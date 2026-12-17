@@ -94,36 +94,130 @@ pub(crate) fn rect_path(w: f64, h: f64) -> String {
     ])
 }
 
-/// 对本地坐标 path 做非均匀缩放（所有命令均为绝对坐标 x y 成对）。
+/// 对本地坐标 path 做非均匀缩放。
+///
+/// 按 SVG path 命令语义区分坐标参数：`A` 命令的旋转角与大小弧/扫掠方向标志
+/// 必须原样保留，否则缩放后的 flag 不再是 0/1，整个子路径会被浏览器丢弃。
 pub(crate) fn scale_path(path: &str, sx: f64, sy: f64) -> String {
     if (sx - 1.0).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9 {
         return path.to_string();
     }
     let mut out = Vec::new();
-    let mut coord_index = 0usize;
+    let mut command: Option<char> = None;
+    let mut param_index = 0usize;
     for token in path.split_whitespace() {
-        let is_cmd = token
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic());
-        if is_cmd {
+        let is_command = token.len() == 1
+            && token
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic());
+        if is_command {
+            command = token.chars().next();
+            param_index = 0;
             out.push(token.to_string());
-            coord_index = 0;
             continue;
         }
-        if let Ok(v) = token.parse::<f64>() {
-            let factor = if coord_index.is_multiple_of(2) {
-                sx
-            } else {
-                sy
-            };
-            out.push(n(v * factor));
-            coord_index += 1;
-        } else {
+        let Ok(v) = token.parse::<f64>() else {
             out.push(token.to_string());
-        }
+            continue;
+        };
+        let scaled = match command {
+            Some('M' | 'm' | 'L' | 'l' | 'T' | 't' | 'Q' | 'q' | 'S' | 's' | 'C' | 'c') => {
+                if param_index.is_multiple_of(2) {
+                    v * sx
+                } else {
+                    v * sy
+                }
+            },
+            Some('H' | 'h') => v * sx,
+            Some('V' | 'v') => v * sy,
+            Some('A' | 'a') => match param_index % 7 {
+                0 => v * sx,
+                1 => v * sy,
+                2..=4 => v,
+                5 => v * sx,
+                6 => v * sy,
+                _ => v,
+            },
+            _ => v,
+        };
+        out.push(n(scaled));
+        param_index += 1;
     }
     out.join(" ")
+}
+
+fn normalize_angle(deg: f64) -> f64 {
+    if !deg.is_finite() {
+        return 0.0;
+    }
+    let v = deg % 360.0;
+    if v < 0.0 { v + 360.0 } else { v }
+}
+
+fn arc_point(cx: f64, cy: f64, rx: f64, ry: f64, deg: f64) -> (f64, f64) {
+    let rad = deg.to_radians();
+    (cx + rx * rad.cos(), cy + ry * rad.sin())
+}
+
+fn ellipse_arcs(cx: f64, cy: f64, rx: f64, ry: f64, clockwise: bool) -> String {
+    let sweep = u8::from(clockwise);
+    format!(
+        "M {} {} A {} {} 0 1 {} {} {} A {} {} 0 1 {} {} {} Z",
+        n(cx),
+        n(cy - ry),
+        n(rx),
+        n(ry),
+        sweep,
+        n(cx),
+        n(cy + ry),
+        n(rx),
+        n(ry),
+        sweep,
+        n(cx),
+        n(cy - ry)
+    )
+}
+
+fn arc_path(w: f64, h: f64, start_deg: f64, end_deg: f64) -> String {
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let rx = w / 2.0;
+    let ry = h / 2.0;
+    let start = normalize_angle(start_deg);
+    let mut sweep = normalize_angle(end_deg - start);
+    if sweep <= 1e-9 {
+        sweep = 360.0;
+    }
+    let (sx, sy) = arc_point(cx, cy, rx, ry, start);
+    if sweep >= 359.999 {
+        let (mx, my) = arc_point(cx, cy, rx, ry, start + 180.0);
+        return format!(
+            "M {} {} A {} {} 0 1 1 {} {} A {} {} 0 1 1 {} {}",
+            n(sx),
+            n(sy),
+            n(rx),
+            n(ry),
+            n(mx),
+            n(my),
+            n(rx),
+            n(ry),
+            n(sx),
+            n(sy)
+        );
+    }
+    let (ex, ey) = arc_point(cx, cy, rx, ry, start + sweep);
+    let large_arc = u8::from(sweep > 180.0);
+    format!(
+        "M {} {} A {} {} 0 {} 1 {} {}",
+        n(sx),
+        n(sy),
+        n(rx),
+        n(ry),
+        large_arc,
+        n(ex),
+        n(ey)
+    )
 }
 
 /// 常见预设几何的 SVG path；`adj` 为 `a:avLst/a:gd` 解析出的调整值（1/100000 单位）。
@@ -159,22 +253,66 @@ pub(crate) fn preset_path(
                 .join(" ")
             }
         },
-        "ellipse" => {
+        "ellipse" => ellipse_arcs(w / 2.0, h / 2.0, w / 2.0, h / 2.0, true),
+        "line" | "straightConnector1" => format!("M 0 0 L {} {}", n(w), n(h)),
+        "arc" => {
+            let start_deg = adj.get("adj1").copied().unwrap_or(16_200_000.0) / 60_000.0;
+            let end_deg = adj.get("adj2").copied().unwrap_or(0.0) / 60_000.0;
+            arc_path(w, h, start_deg, end_deg)
+        },
+        "pie" => {
+            let start_deg = adj.get("adj1").copied().unwrap_or(0.0) / 60_000.0;
+            let end_deg = adj.get("adj2").copied().unwrap_or(16_200_000.0) / 60_000.0;
             let cx = w / 2.0;
             let cy = h / 2.0;
-            format!(
-                "M {} 0 A {} {} 0 1 1 {} {} A {} {} 0 1 1 {} 0 Z",
-                n(cx),
-                n(cx),
-                n(cy),
-                n(cx),
-                n(h),
-                n(cx),
-                n(cy),
-                n(cx)
-            )
+            let rx = w / 2.0;
+            let ry = h / 2.0;
+            let start = normalize_angle(start_deg);
+            let mut sweep = normalize_angle(end_deg - start);
+            if sweep <= 1e-9 {
+                sweep = 360.0;
+            }
+            if sweep >= 359.999 {
+                ellipse_arcs(cx, cy, rx, ry, true)
+            } else {
+                let (sx, sy) = arc_point(cx, cy, rx, ry, start);
+                let (ex, ey) = arc_point(cx, cy, rx, ry, start + sweep);
+                let large_arc = u8::from(sweep > 180.0);
+                format!(
+                    "M {} {} L {} {} A {} {} 0 {} 1 {} {} Z",
+                    n(cx),
+                    n(cy),
+                    n(sx),
+                    n(sy),
+                    n(rx),
+                    n(ry),
+                    large_arc,
+                    n(ex),
+                    n(ey)
+                )
+            }
         },
-        "line" | "straightConnector1" => format!("M 0 0 L {} {}", n(w), n(h)),
+        "donut" => {
+            let adj = adj
+                .get("adj")
+                .copied()
+                .unwrap_or(25_000.0)
+                .clamp(0.0, 50_000.0);
+            let cx = w / 2.0;
+            let cy = h / 2.0;
+            let rx = w / 2.0;
+            let ry = h / 2.0;
+            let thickness = w.min(h) * adj / 100_000.0;
+            let irx = (rx - thickness).max(0.0);
+            let iry = (ry - thickness).max(0.0);
+            let outer = ellipse_arcs(cx, cy, rx, ry, true);
+            if irx <= 1e-6 || iry <= 1e-6 {
+                outer
+            } else {
+                let inner = ellipse_arcs(cx, cy, irx, iry, false);
+                format!("{outer} {inner}")
+            }
+        },
         "triangle" | "flowChartExtract" => polygon(&[(w / 2.0, 0.0), (w, h), (0.0, h)]),
         "rtTriangle" => polygon(&[(0.0, 0.0), (w, h), (0.0, h)]),
         "diamond" | "flowChartDecision" => {
@@ -389,6 +527,47 @@ mod tests {
         let scaled = scale_path("M 0 0 L 100 50 Q 25 75 100 100 Z", 2.0, 0.5);
         assert_eq!(scaled, "M 0 0 L 200 25 Q 50 37.5 200 50 Z");
         assert_eq!(rect_path(10.0, 20.0), "M 0 0 L 10 0 L 10 20 L 0 20 Z");
+    }
+
+    #[test]
+    fn arc_preset_respects_start_and_end_angles() {
+        let mut adj = HashMap::new();
+        adj.insert("adj1".to_string(), 0.0);
+        adj.insert("adj2".to_string(), 5_400_000.0);
+        let path = preset_path("arc", 200.0, 200.0, &adj).unwrap();
+        assert_eq!(path, "M 200 100 A 100 100 0 0 1 100 200");
+    }
+
+    #[test]
+    fn arc_preset_handles_large_sweep() {
+        let mut adj = HashMap::new();
+        adj.insert("adj1".to_string(), 0.0);
+        adj.insert("adj2".to_string(), 12_600_000.0);
+        let path = preset_path("arc", 200.0, 200.0, &adj).unwrap();
+        assert!(path.starts_with("M 200 100 A 100 100 0 1 1"), "{path}");
+    }
+
+    #[test]
+    fn pie_and_donut_presets_generate_expected_paths() {
+        let mut adj = HashMap::new();
+        adj.insert("adj1".to_string(), 0.0);
+        adj.insert("adj2".to_string(), 5_400_000.0);
+        assert_eq!(
+            preset_path("pie", 200.0, 200.0, &adj).unwrap(),
+            "M 100 100 L 200 100 A 100 100 0 0 1 100 200 Z"
+        );
+
+        let mut adj = HashMap::new();
+        adj.insert("adj".to_string(), 25_000.0);
+        let donut = preset_path("donut", 200.0, 200.0, &adj).unwrap();
+        assert!(donut.contains("A 100 100 0 1 1"), "{donut}");
+        assert!(donut.contains("M 100 50 A 50 50 0 1 0"), "{donut}");
+    }
+
+    #[test]
+    fn scales_arc_path_without_corrupting_flags() {
+        let scaled = scale_path("M 0 0 A 100 50 0 1 1 200 100 Z", 2.0, 0.5);
+        assert_eq!(scaled, "M 0 0 A 200 25 0 1 1 400 50 Z");
     }
 
     #[test]

@@ -45,6 +45,11 @@ pub struct PptxNode {
     pub fill: Option<PptxFill>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke: Option<PptxStroke>,
+    /// 分边描边（表格单元格等需要区分四边样式的元素）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borders: Option<PptxBorders>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<PptxShadow>,
     /// 预设几何名称（自定义几何为 None）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
@@ -79,6 +84,8 @@ impl PptxNode {
             flip_v: false,
             fill: None,
             stroke: None,
+            borders: None,
+            shadow: None,
             preset: None,
             path: None,
             text: None,
@@ -107,6 +114,14 @@ pub enum PptxFill {
         angle_deg: f64,
         stops: Vec<PptxGradientStop>,
     },
+    RadialGradient {
+        /// 中心点（0..1，相对形状包围盒）
+        cx: f64,
+        cy: f64,
+        /// 半径（相对包围盒，覆盖最远角）
+        r: f64,
+        stops: Vec<PptxGradientStop>,
+    },
     Pattern {
         preset: String,
         fg_color: String,
@@ -124,6 +139,35 @@ pub struct PptxStroke {
     pub width_emu: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash: Option<String>,
+}
+
+/// 四边独立描边；缺失的一侧表示该边无描边。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PptxBorders {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<PptxStroke>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<PptxStroke>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<PptxStroke>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<PptxStroke>,
+}
+
+/// 形状外阴影（`a:outerShdw`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxShadow {
+    /// CSS 颜色（可含 alpha）
+    pub color: String,
+    pub blur_emu: f64,
+    pub offset_x_emu: f64,
+    pub offset_y_emu: f64,
+}
+
+impl PptxBorders {
+    pub fn is_empty(&self) -> bool {
+        self.top.is_none() && self.right.is_none() && self.bottom.is_none() && self.left.is_none()
+    }
 }
 
 /// 图片裁剪比例（0..1，表示四边被裁掉的比例）。
@@ -172,7 +216,7 @@ pub struct PptxParagraph {
     pub align: PptxAlign,
     pub level: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub line_spacing: Option<f64>,
+    pub line_spacing: Option<f64>, // CSS line-height 倍数
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space_before_pt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]

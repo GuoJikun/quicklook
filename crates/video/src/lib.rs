@@ -5,11 +5,12 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
-use quicklook_cache::{CacheDir, file_key};
+use quicklook_cache::{CacheDir, cache_key, content_hash};
 use quicklook_error::QuickLookError;
 use serde::Serialize;
 
 const CACHE_DIR: &str = "quicklook_videos";
+const HLS_CACHE_VERSION: &[u8] = b"hls-v1";
 
 /// HLS 分片时长（秒）。`-hls_time` 与 GOP 长度都由它派生，两处随常量同步变化。
 const HLS_SEGMENT_SECONDS: u32 = 2;
@@ -20,6 +21,7 @@ const HLS_GOP_FRAMES: u32 = 30 * HLS_SEGMENT_SECONDS;
 /// 未注入时回退到 PATH 查找，兼容开发环境与用户自装 ffmpeg 的场景。
 static FFMPEG_BIN: OnceLock<PathBuf> = OnceLock::new();
 static FFPROBE_BIN: OnceLock<PathBuf> = OnceLock::new();
+static FFMPEG_VERSION: OnceLock<String> = OnceLock::new();
 
 /// 注入随包分发的 ffmpeg / ffprobe 绝对路径。
 /// `ffprobe` 缺失时保持 PATH 回退；仅在首次调用时生效，重复调用会被忽略。
@@ -116,17 +118,29 @@ static FFMPEG_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 /// 检测 ffmpeg 是否可用：优先随包分发的二进制，其次 PATH。
 pub fn check_ffmpeg() -> bool {
-    let available = ffmpeg_command()
-        .arg("-version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let output = ffmpeg_command().arg("-version").output();
+    let available = output.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    if let Ok(o) = &output
+        && available
+    {
+        let version = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let _ = FFMPEG_VERSION.set(version);
+    }
     log::info!(
         "ffmpeg 检测: program={}, available={}",
         ffmpeg_program(),
         available
     );
     available
+}
+
+fn ffmpeg_version() -> &'static str {
+    FFMPEG_VERSION.get().map(String::as_str).unwrap_or("")
 }
 
 /// 预检查视频是否可直接原生播放。
@@ -178,12 +192,21 @@ pub fn convert_video_to_hls(path: &str) -> Result<String, QuickLookError> {
         return Err(QuickLookError::FfmpegNotFound);
     }
 
-    // 缓存 key：路径 + size + mtime，文件被覆盖修改后不会误命中旧 HLS
+    // 内容寻址缓存 key：源内容摘要 + ffmpeg 版本 + HLS 转换参数版本，
+    // 源文件内容、ffmpeg 或分片参数变化后都会生成新目录，不会误命中旧 HLS。
     let cache = CacheDir::new(CACHE_DIR);
     cache.ensure()?;
-    let temp_dir = cache
-        .path()
-        .join(format!("quicklook_hls_{:x}", file_key(path)));
+    let digest = content_hash(path)
+        .map_err(|e| QuickLookError::VideoConversion(format!("计算视频内容摘要失败: {e}")))?;
+    let key = cache_key(&[
+        HLS_CACHE_VERSION,
+        ffmpeg_version().as_bytes(),
+        b"hls",
+        &digest,
+        &HLS_SEGMENT_SECONDS.to_le_bytes(),
+        &HLS_GOP_FRAMES.to_le_bytes(),
+    ]);
+    let temp_dir = cache.path().join(format!("quicklook_hls_{key}"));
 
     let m3u8_path = temp_dir.join("index.m3u8");
     let m3u8_result = m3u8_path.to_string_lossy().to_string();

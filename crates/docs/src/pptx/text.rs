@@ -108,6 +108,34 @@ impl ListStyle {
             levels: std::array::from_fn(|i| self.levels[i].overlay(&top.levels[i])),
         }
     }
+
+    /// 将单个文本样式补丁展开为列表样式（所有层级使用同一补丁）。
+    fn uniform(patch: TextStyle) -> Self {
+        Self {
+            def: patch.clone(),
+            levels: std::array::from_fn(|_| patch.clone()),
+        }
+    }
+}
+
+/// 解析形状样式中的 `a:fontRef`（主题字体引用 + 文本默认颜色）。
+pub(crate) fn font_ref_list_style(node: XmlNode<'_, '_>) -> ListStyle {
+    let mut style = TextStyle::default();
+    match xml::attr(node, "idx") {
+        Some(idx) if idx.eq_ignore_ascii_case("major") => {
+            style.latin = Some("+mj-lt".to_string());
+            style.ea = Some("+mj-ea".to_string());
+        },
+        Some(idx) if idx.eq_ignore_ascii_case("minor") => {
+            style.latin = Some("+mn-lt".to_string());
+            style.ea = Some("+mn-ea".to_string());
+        },
+        _ => {},
+    }
+    if let Some(ct) = xml::first_element_child(node).and_then(parse_color_template) {
+        style.color = Some(ct);
+    }
+    ListStyle::uniform(style)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -398,6 +426,12 @@ fn resolve_run(style: &TextStyle, text: String, theme: &Theme, map: &ColorMap) -
     }
 }
 
+fn reset_auto_counters_from(counters: &mut [Option<(String, u32, u32)>; 9], level: usize) {
+    for slot in counters.iter_mut().skip(level) {
+        *slot = None;
+    }
+}
+
 /// 解析 `p:txBody`。`base_lists` 为从低到高优先级的继承列表样式，
 /// `inherited_body` 为占位符继承的 bodyPr 属性。
 pub(crate) fn parse_text_body(
@@ -414,7 +448,7 @@ pub(crate) fn parse_text_body(
     let own_list = xml::child(tx_body, "lstStyle").map(ListStyle::parse);
 
     let mut paragraphs = Vec::new();
-    let mut auto_counters: [Option<(String, u32)>; 9] = std::array::from_fn(|_| None);
+    let mut auto_counters: [Option<(String, u32, u32)>; 9] = std::array::from_fn(|_| None);
 
     for p in xml::children(tx_body, "p") {
         let p_pr = xml::child(p, "pPr");
@@ -462,7 +496,8 @@ pub(crate) fn parse_text_body(
             .max(1.0);
 
         let line_spacing = match para_style.line_spacing {
-            Some(SpacingVal::Pct(v)) => Some(v.max(0.1)),
+            // OOXML 百分比行距相对单倍行高（约 1.2em）；转换为 CSS line-height 倍数。
+            Some(SpacingVal::Pct(v)) => Some((v * 1.2).max(0.1)),
             Some(SpacingVal::Pts(pt)) => Some((pt / base_size).max(0.1)),
             None => None,
         };
@@ -476,26 +511,30 @@ pub(crate) fn parse_text_body(
         let visible = runs.iter().any(|r| !r.text.trim().is_empty());
         let bullet = if visible {
             match &para_style.bullet {
-                Some(BulletSpec::Char(ch)) if !ch.is_empty() => Some(ch.clone()),
+                Some(BulletSpec::Char(ch)) if !ch.is_empty() => {
+                    reset_auto_counters_from(&mut auto_counters, level as usize);
+                    Some(ch.clone())
+                },
                 Some(BulletSpec::AutoNum { kind, start_at }) => {
                     let slot = level as usize;
-                    for deeper in auto_counters.iter_mut().skip(slot + 1) {
-                        *deeper = None;
-                    }
+                    reset_auto_counters_from(&mut auto_counters, slot + 1);
                     let counter = match &mut auto_counters[slot] {
-                        Some((k, count)) if k == kind => {
+                        Some((k, start, count)) if k == kind && *start == *start_at => {
                             *count = count.saturating_add(1);
                             *count
                         },
                         slot_val => {
-                            let count = *start_at;
-                            *slot_val = Some((kind.clone(), count));
-                            count
+                            *slot_val = Some((kind.clone(), *start_at, *start_at));
+                            *start_at
                         },
                     };
                     Some(format_auto_num(kind, counter))
                 },
-                _ => None,
+                _ => {
+                    // 普通段落/无项目符号段落会中断当前层级及更深层级的自动编号
+                    reset_auto_counters_from(&mut auto_counters, level as usize);
+                    None
+                },
             }
         } else {
             None
@@ -595,7 +634,7 @@ mod tests {
         assert_eq!(p.align, PptxAlign::Center);
         assert_eq!(p.mar_l, 200.0);
         assert_eq!(p.indent, -100.0);
-        assert_eq!(p.line_spacing, Some(1.5));
+        assert!(p.line_spacing.is_some_and(|v| (v - 1.8).abs() < 1e-9));
         assert_eq!(p.space_before_pt, Some(12.0));
         assert_eq!(p.bullet.as_deref(), Some("-"));
         assert_eq!(p.runs.len(), 3);
@@ -627,6 +666,55 @@ mod tests {
         assert_eq!(body.paragraphs[1].bullet.as_deref(), Some("2."));
         assert!(body.paragraphs[2].bullet.is_none());
         assert_eq!(body.paragraphs[3].bullet.as_deref(), Some("3."));
+    }
+
+    #[test]
+    fn font_ref_supplies_default_color_and_theme_font() {
+        let font_ref =
+            r#"<a:fontRef xmlns:a="urn:a" idx="major"><a:schemeClr val="lt1"/></a:fontRef>"#;
+        let font_doc = roxmltree::Document::parse(font_ref).unwrap();
+        let list = font_ref_list_style(font_doc.root_element());
+        let body_xml = r#"<p:txBody xmlns:p="urn:p" xmlns:a="urn:a">
+          <a:bodyPr/>
+          <a:p><a:r><a:rPr lang="en-US"/><a:t>White</a:t></a:r></a:p>
+        </p:txBody>"#;
+        let doc = roxmltree::Document::parse(body_xml).unwrap();
+        let theme = Theme {
+            major_latin: Some("Calibri Light".to_string()),
+            ..Theme::default()
+        };
+        let body = parse_text_body(
+            doc.root_element(),
+            std::slice::from_ref(&list),
+            &BodyProps::default(),
+            &theme,
+            &ColorMap::default(),
+        );
+        let run = &body.paragraphs[0].runs[0];
+        assert_eq!(run.color, "#FFFFFF");
+        assert_eq!(run.font_family.as_deref(), Some("Calibri Light"));
+    }
+
+    #[test]
+    fn auto_numbering_resets_after_plain_paragraph_and_restart() {
+        let mut base = ListStyle::default();
+        base.levels[0].bullet = Some(BulletSpec::AutoNum {
+            kind: "arabicPeriod".to_string(),
+            start_at: 1,
+        });
+        let xml = r#"<p:txBody xmlns:p="urn:p" xmlns:a="urn:a">
+          <a:p><a:r><a:t>one</a:t></a:r></a:p>
+          <a:p><a:pPr><a:buNone/></a:pPr><a:r><a:t>break</a:t></a:r></a:p>
+          <a:p><a:r><a:t>restart</a:t></a:r></a:p>
+          <a:p><a:pPr><a:buAutoNum type="arabicPeriod" startAt="5"/></a:pPr><a:r><a:t>five</a:t></a:r></a:p>
+          <a:p><a:r><a:t>after-custom</a:t></a:r></a:p>
+        </p:txBody>"#;
+        let body = parse(xml, &base);
+        assert_eq!(body.paragraphs[0].bullet.as_deref(), Some("1."));
+        assert!(body.paragraphs[1].bullet.is_none());
+        assert_eq!(body.paragraphs[2].bullet.as_deref(), Some("1."));
+        assert_eq!(body.paragraphs[3].bullet.as_deref(), Some("5."));
+        assert_eq!(body.paragraphs[4].bullet.as_deref(), Some("1."));
     }
 
     #[test]

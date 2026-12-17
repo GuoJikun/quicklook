@@ -63,6 +63,7 @@ pub(crate) struct PlaceholderTemplate {
     pub stroke: Option<Option<PptxStroke>>,
     pub body_props: BodyProps,
     pub list_style: Option<ListStyle>,
+    pub font_style: Option<ListStyle>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -235,11 +236,40 @@ pub(crate) fn read_deck(parser: &mut Parser) -> Result<PptxDeck> {
     }
 
     for (idx, part) in slide_parts.iter().enumerate() {
-        let slide = parse_slide(parser, part, idx as u32)?;
-        deck.slides.push(slide);
+        match parse_slide(parser, part, idx as u32) {
+            Ok(slide) => deck.slides.push(slide),
+            Err(e) => {
+                parser.warn(format!("解析第 {} 页失败 ({part}): {e}", idx + 1));
+                let background = fallback_slide_background(parser, part);
+                deck.slides.push(PptxSlide {
+                    index: idx as u32,
+                    background,
+                    nodes: Vec::new(),
+                    notes: None,
+                });
+            },
+        }
     }
     deck.warnings = parser.warnings.clone();
     Ok(deck)
+}
+
+/// 单页解析失败时尽量保留该页所属版式/母版的背景，避免整份演示文稿无法预览。
+fn fallback_slide_background(parser: &mut Parser, part: &str) -> Option<PptxFill> {
+    let slide_rels = parser.pkg.rels(part);
+    let layout_part = slide_rels
+        .find_by_type_suffix("/slideLayout")
+        .and_then(|r| parser.pkg.resolve_rel(part, r));
+    let env = get_env(parser, layout_part.as_deref()).ok()?;
+    env.layout_background
+        .clone()
+        .or_else(|| env.master_background.clone())
+        .flatten()
+}
+
+/// `showMasterSp` 为 OOXML 布尔值，缺省为 true；同时兼容 `"0"` 与 `"false"`。
+fn show_master_shapes(root: XmlNode<'_, '_>) -> bool {
+    xml::attr_bool(root, "showMasterSp").unwrap_or(true)
 }
 
 fn get_env(parser: &mut Parser, layout_part: Option<&str>) -> Result<Rc<SlideEnv>> {
@@ -338,7 +368,7 @@ fn build_env(parser: &mut Parser, layout_part: Option<&str>) -> Result<SlideEnv>
                 Ok(doc) => {
                     let root = doc.root_element();
                     apply_clr_map_override(root, &mut base_map);
-                    layout_show_master = xml::attr(root, "showMasterSp") != Some("0");
+                    layout_show_master = show_master_shapes(root);
                     let layout_rels = parser.pkg.rels(lp);
                     let (phs, nodes) = parse_template_shapes(
                         parser,
@@ -423,7 +453,7 @@ fn parse_template_shapes(
             }
             continue;
         }
-        let mut child_nodes = parse_shape_element(parser, &ctx, child)?;
+        let mut child_nodes = parse_shape_element(parser, &ctx, child, None)?;
         append_nodes(parser, &mut nodes, std::mem::take(&mut child_nodes))?;
     }
     Ok((placeholders, nodes))
@@ -605,6 +635,9 @@ fn build_placeholder_template(
     let list_style = tx_body
         .and_then(|tb| xml::child(tb, "lstStyle"))
         .map(ListStyle::parse);
+    let font_style = style
+        .and_then(|s| xml::child(s, "fontRef"))
+        .map(text::font_ref_list_style);
     Ok(Some(PlaceholderTemplate {
         kind,
         idx,
@@ -614,6 +647,7 @@ fn build_placeholder_template(
         stroke,
         body_props,
         list_style,
+        font_style,
     }))
 }
 
@@ -638,6 +672,23 @@ fn find_fill_child<'a, 'i>(parent: XmlNode<'a, 'i>) -> Option<XmlNode<'a, 'i>> {
                 c.tag_name().name(),
                 "noFill" | "solidFill" | "gradFill" | "pattFill" | "blipFill"
             )
+    })
+}
+
+fn parse_shape_shadow(sp_pr: XmlNode<'_, '_>, theme: &Theme, map: &ColorMap) -> Option<PptxShadow> {
+    let node = xml::child(sp_pr, "effectLst").and_then(|e| xml::child(e, "outerShdw"))?;
+    let blur = xml::attr_f64(node, "blurRad").unwrap_or(0.0).max(0.0);
+    let dist = xml::attr_f64(node, "dist").unwrap_or(0.0).max(0.0);
+    let dir = xml::attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0;
+    let rad = dir.to_radians();
+    let color = xml::first_element_child(node)
+        .and_then(parse_color_template)
+        .and_then(|ct| theme.resolve_color_template_for(&ct, map, None))?;
+    Some(PptxShadow {
+        color,
+        blur_emu: blur,
+        offset_x_emu: dist * rad.cos(),
+        offset_y_emu: dist * rad.sin(),
     })
 }
 
@@ -775,7 +826,9 @@ fn resolve_fill_spec_no_pkg(theme: &Theme, map: &ColorMap, spec: &FillSpec) -> O
 fn stroke_color_from_fill(fill: &PptxFill) -> Option<String> {
     match fill {
         PptxFill::Solid { color } => Some(color.clone()),
-        PptxFill::LinearGradient { stops, .. } => stops.first().map(|s| s.color.clone()),
+        PptxFill::LinearGradient { stops, .. } | PptxFill::RadialGradient { stops, .. } => {
+            stops.first().map(|s| s.color.clone())
+        },
         PptxFill::Pattern { fg_color, .. } => Some(fg_color.clone()),
         PptxFill::Blip { .. } => None,
     }
@@ -837,11 +890,14 @@ fn parse_shape_element(
     parser: &mut Parser,
     ctx: &ShapeCtx<'_>,
     node: XmlNode<'_, '_>,
+    group_fill: Option<&PptxFill>,
 ) -> Result<Vec<PptxNode>> {
     match node.tag_name().name() {
-        "sp" | "cxnSp" => Ok(parse_sp(parser, ctx, node)?.into_iter().collect()),
+        "sp" | "cxnSp" => Ok(parse_sp(parser, ctx, node, group_fill)?
+            .into_iter()
+            .collect()),
         "pic" => Ok(parse_pic(parser, ctx, node)?.into_iter().collect()),
-        "grpSp" => parse_group(parser, ctx, node),
+        "grpSp" => parse_group(parser, ctx, node, group_fill),
         "graphicFrame" => parse_graphic_frame(parser, ctx, node),
         _ => Ok(Vec::new()),
     }
@@ -851,6 +907,7 @@ fn parse_sp(
     parser: &mut Parser,
     ctx: &ShapeCtx<'_>,
     sp: XmlNode<'_, '_>,
+    group_fill: Option<&PptxFill>,
 ) -> Result<Option<PptxNode>> {
     let nv = xml::child(sp, "nvSpPr").or_else(|| xml::child(sp, "nvCxnSpPr"));
     let c_nv_pr = nv.and_then(|n| xml::child(n, "cNvPr"));
@@ -879,11 +936,16 @@ fn parse_sp(
         .and_then(|p| p.fill.clone())
         .or_else(|| master_ph.and_then(|p| p.fill.clone()))
         .flatten();
-    let fill = match sp_pr.and_then(|p| parse_shape_fill_spec(p, style)) {
-        Some(spec) => {
-            resolve_fill_spec(parser, ctx.part, ctx.rels, &spec, ctx.theme, ctx.map, None)
-        },
-        None => inherited_fill,
+    let uses_group_fill = sp_pr.is_some_and(|p| xml::child(p, "grpFill").is_some());
+    let fill = if uses_group_fill {
+        group_fill.cloned()
+    } else {
+        match sp_pr.and_then(|p| parse_shape_fill_spec(p, style)) {
+            Some(spec) => {
+                resolve_fill_spec(parser, ctx.part, ctx.rels, &spec, ctx.theme, ctx.map, None)
+            },
+            None => inherited_fill,
+        }
     };
     let inherited_stroke = layout_ph
         .and_then(|p| p.stroke.clone())
@@ -893,6 +955,7 @@ fn parse_sp(
         Some(spec) => resolve_line_spec(ctx.theme, ctx.map, &spec),
         None => inherited_stroke,
     };
+    let shadow = sp_pr.and_then(|p| parse_shape_shadow(p, ctx.theme, ctx.map));
 
     let (preset, path) = if let Some(prst_geom) = sp_pr.and_then(|p| xml::child(p, "prstGeom")) {
         let prst = xml::attr(prst_geom, "prst").unwrap_or("rect").to_string();
@@ -928,15 +991,27 @@ fn parse_sp(
             .default_style
             .overlay(ctx.master_styles.list_for(category));
         let mut lists = vec![base_list];
-        if let Some(m) = master_ph
-            && let Some(ls) = &m.list_style
-        {
-            lists.push(ls.clone());
+        if let Some(m) = master_ph {
+            if let Some(fs) = &m.font_style {
+                lists.push(fs.clone());
+            }
+            if let Some(ls) = &m.list_style {
+                lists.push(ls.clone());
+            }
         }
-        if let Some(l) = layout_ph
-            && let Some(ls) = &l.list_style
+        if let Some(l) = layout_ph {
+            if let Some(fs) = &l.font_style {
+                lists.push(fs.clone());
+            }
+            if let Some(ls) = &l.list_style {
+                lists.push(ls.clone());
+            }
+        }
+        if let Some(fs) = style
+            .and_then(|s| xml::child(s, "fontRef"))
+            .map(text::font_ref_list_style)
         {
-            lists.push(ls.clone());
+            lists.push(fs);
         }
         let mut inherited_body = BodyProps::default();
         if let Some(m) = master_ph {
@@ -960,6 +1035,8 @@ fn parse_sp(
         flip_v: xfrm.flip_v,
         fill,
         stroke,
+        borders: None,
+        shadow,
         preset,
         path,
         text,
@@ -1048,6 +1125,8 @@ fn parse_pic(
         flip_v: xfrm.flip_v,
         fill: None,
         stroke,
+        borders: None,
+        shadow: None,
         preset: None,
         path,
         text: None,
@@ -1122,41 +1201,6 @@ fn parse_group_xfrm(group: XmlNode<'_, '_>) -> GroupXfrm {
     out
 }
 
-fn scale_text_body(body: &mut PptxTextBody, sx: f64, sy: f64) {
-    let factor = (sx.abs() * sy.abs()).sqrt();
-    let scale_factor = (factor - 1.0).abs() > 1e-9;
-    let scale_h = (sx.abs() - 1.0).abs() > 1e-9;
-    let scale_v = (sy.abs() - 1.0).abs() > 1e-9;
-    if scale_h {
-        body.inset[0] *= sx.abs();
-        body.inset[2] *= sx.abs();
-    }
-    if scale_v {
-        body.inset[1] *= sy.abs();
-        body.inset[3] *= sy.abs();
-    }
-    if !scale_factor && !scale_h {
-        return;
-    }
-    for p in &mut body.paragraphs {
-        if scale_h {
-            p.mar_l *= sx.abs();
-            p.indent *= sx.abs();
-        }
-        if scale_factor {
-            if let Some(v) = p.space_before_pt.as_mut() {
-                *v *= factor;
-            }
-            if let Some(v) = p.space_after_pt.as_mut() {
-                *v *= factor;
-            }
-            for r in &mut p.runs {
-                r.size_pt *= factor;
-            }
-        }
-    }
-}
-
 fn transform_node(node: &mut PptxNode, g: &GroupXfrm) {
     let sx = if g.ch_w.abs() > 1e-6 {
         g.ext_w / g.ch_w
@@ -1179,9 +1223,7 @@ fn transform_node(node: &mut PptxNode, g: &GroupXfrm) {
     if let Some(path) = &node.path {
         node.path = Some(geometry::scale_path(path, sx.abs(), sy.abs()));
     }
-    if let Some(text) = &mut node.text {
-        scale_text_body(text, sx, sy);
-    }
+    // 与 PowerPoint 一致：组合缩放只作用于几何，文本字号保持原值。
 
     let mut cx = x + w / 2.0;
     let mut cy = y + h / 2.0;
@@ -1193,6 +1235,12 @@ fn transform_node(node: &mut PptxNode, g: &GroupXfrm) {
         cy = 2.0 * gcy - cy;
         node.flip_v = !node.flip_v;
     }
+    // 单轴镜像会反转子节点的旋转方向；双轴镜像（等价 180° 旋转）不改变旋转角符号。
+    let mut rotation = if g.flip_h ^ g.flip_v {
+        -node.rotation
+    } else {
+        node.rotation
+    };
     if g.rot.abs() > 1e-9 {
         let dx = cx - gcx;
         let dy = cy - gcy;
@@ -1200,22 +1248,46 @@ fn transform_node(node: &mut PptxNode, g: &GroupXfrm) {
         let (sin, cos) = rad.sin_cos();
         cx = gcx + dx * cos - dy * sin;
         cy = gcy + dx * sin + dy * cos;
-        node.rotation = normalize_deg(node.rotation + g.rot);
+        rotation += g.rot;
     }
+    node.rotation = normalize_deg(rotation);
     node.x = cx - w / 2.0;
     node.y = cy - h / 2.0;
     node.w = w;
     node.h = h;
 }
 
+fn resolve_group_fill(
+    parser: &mut Parser,
+    ctx: &ShapeCtx<'_>,
+    group: XmlNode<'_, '_>,
+    inherited: Option<&PptxFill>,
+) -> Option<PptxFill> {
+    if let Some(grp_pr) = xml::child(group, "grpSpPr") {
+        if let Some(fill_node) = find_fill_child(grp_pr) {
+            return parse_fill_template(fill_node).and_then(|tpl| {
+                resolve_fill_template_with_pkg(
+                    parser, ctx.part, ctx.rels, &tpl, ctx.theme, ctx.map, None,
+                )
+            });
+        }
+        if xml::child(grp_pr, "grpFill").is_some() {
+            return inherited.cloned();
+        }
+    }
+    inherited.cloned()
+}
+
 fn parse_group(
     parser: &mut Parser,
     ctx: &ShapeCtx<'_>,
     group: XmlNode<'_, '_>,
+    inherited_group_fill: Option<&PptxFill>,
 ) -> Result<Vec<PptxNode>> {
+    let group_fill = resolve_group_fill(parser, ctx, group, inherited_group_fill);
     let mut nodes = Vec::new();
     for child in xml::expanded_children(group) {
-        let mut child_nodes = parse_shape_element(parser, ctx, child)?;
+        let mut child_nodes = parse_shape_element(parser, ctx, child, group_fill.as_ref())?;
         nodes.append(&mut child_nodes);
     }
     let gxfrm = parse_group_xfrm(group);
@@ -1287,6 +1359,8 @@ fn parse_graphic_frame(
         flip_v: xfrm.flip_v,
         fill: None,
         stroke: None,
+        borders: None,
+        shadow: None,
         preset: None,
         path: Some(geometry::rect_path(xfrm.w.max(0.0), xfrm.h.max(0.0))),
         text: None,
@@ -1317,17 +1391,23 @@ fn parse_cell_anchor(value: &str) -> Option<PptxAnchor> {
     }
 }
 
-fn parse_cell_border(tc_pr: XmlNode<'_, '_>, theme: &Theme, map: &ColorMap) -> Option<PptxStroke> {
-    for name in ["lnT", "lnB", "lnL", "lnR"] {
-        let Some(ln) = xml::child(tc_pr, name) else {
-            continue;
-        };
+fn parse_cell_borders(
+    tc_pr: XmlNode<'_, '_>,
+    theme: &Theme,
+    map: &ColorMap,
+) -> Option<PptxBorders> {
+    let side = |name: &str| {
+        let ln = xml::child(tc_pr, name)?;
         let spec = parse_line_node(ln);
-        if let Some(stroke) = resolve_line_spec(theme, map, &spec) {
-            return Some(stroke);
-        }
-    }
-    None
+        resolve_line_spec(theme, map, &spec)
+    };
+    let borders = PptxBorders {
+        top: side("lnT"),
+        right: side("lnR"),
+        bottom: side("lnB"),
+        left: side("lnL"),
+    };
+    (!borders.is_empty()).then_some(borders)
 }
 
 fn parse_table(
@@ -1415,7 +1495,7 @@ fn parse_table(
                             parser, ctx.part, ctx.rels, &tpl, ctx.theme, ctx.map, None,
                         )
                     });
-                let stroke = tc_pr.and_then(|pr| parse_cell_border(pr, ctx.theme, ctx.map));
+                let borders = tc_pr.and_then(|pr| parse_cell_borders(pr, ctx.theme, ctx.map));
 
                 let mut text = None;
                 let mut has_text = false;
@@ -1449,7 +1529,7 @@ fn parse_table(
                         text = Some(body);
                     }
                 }
-                if !has_text && fill.is_none() && stroke.is_none() {
+                if !has_text && fill.is_none() && borders.is_none() {
                     col += grid_span;
                     continue;
                 }
@@ -1461,7 +1541,7 @@ fn parse_table(
                 node.w = w;
                 node.h = h;
                 node.fill = fill;
-                node.stroke = stroke;
+                node.borders = borders;
                 node.preset = Some("rect".to_string());
                 node.path = Some(geometry::rect_path(w, h));
                 node.text = text;
@@ -1517,7 +1597,7 @@ fn parse_notes(
     let sp_tree = xml::child(root, "cSld").and_then(|c| xml::child(c, "spTree"))?;
     let mut lines = Vec::new();
     for child in xml::expanded_children(sp_tree) {
-        if child.tag_name().name() != "sp" {
+        if child.tag_name().name() != "sp" || !is_notes_text_shape(child) {
             continue;
         }
         if let Some(tb) = xml::child(child, "txBody") {
@@ -1528,6 +1608,18 @@ fn parse_notes(
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// 过滤备注页中的页码、页眉页脚、日期等占位符，只保留正文/普通文本框。
+fn is_notes_text_shape(sp: XmlNode<'_, '_>) -> bool {
+    let Some(ph) = xml::child(sp, "nvSpPr")
+        .and_then(|nv| xml::child(nv, "nvPr"))
+        .and_then(|nv_pr| xml::child(nv_pr, "ph"))
+    else {
+        return true;
+    };
+    let kind = xml::attr(ph, "type").unwrap_or("body");
+    !matches!(kind, "sldNum" | "hdr" | "ftr" | "dt" | "sldImg")
 }
 
 pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result<PptxSlide> {
@@ -1577,7 +1669,7 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
     };
 
     let mut nodes = Vec::new();
-    let slide_hides_master = xml::attr(root, "showMasterSp") == Some("0");
+    let slide_hides_master = !show_master_shapes(root);
     if !slide_hides_master && env.layout_show_master {
         let master_nodes = env.master_nodes.clone();
         append_nodes(parser, &mut nodes, master_nodes)?;
@@ -1587,11 +1679,132 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
 
     if let Some(sp_tree) = xml::child(root, "cSld").and_then(|c| xml::child(c, "spTree")) {
         for child in xml::expanded_children(sp_tree) {
-            let child_nodes = parse_shape_element(parser, &ctx, child)?;
+            let child_nodes = parse_shape_element(parser, &ctx, child, None)?;
             append_nodes(parser, &mut nodes, child_nodes)?;
         }
     }
 
     let notes = parse_notes(parser, part, &slide_rels);
     Ok(PptxSlide { index, background, nodes, notes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group_xfrm(rot: f64, flip_h: bool, flip_v: bool) -> GroupXfrm {
+        GroupXfrm {
+            off_x: 0.0,
+            off_y: 0.0,
+            ext_w: 100.0,
+            ext_h: 100.0,
+            ch_off_x: 0.0,
+            ch_off_y: 0.0,
+            ch_w: 100.0,
+            ch_h: 100.0,
+            rot,
+            flip_h,
+            flip_v,
+        }
+    }
+
+    #[test]
+    fn show_master_shapes_accepts_xml_boolean_forms() {
+        let enabled = |doc: &roxmltree::Document<'_>| show_master_shapes(doc.root_element());
+        let off_false = xml::parse_doc(
+            r#"<p:sldLayout xmlns:p="urn:p" showMasterSp="false"/>"#,
+            "t",
+        )
+        .unwrap();
+        assert!(!enabled(&off_false));
+        let off_zero =
+            xml::parse_doc(r#"<p:sldLayout xmlns:p="urn:p" showMasterSp="0"/>"#, "t").unwrap();
+        assert!(!enabled(&off_zero));
+        let on_true =
+            xml::parse_doc(r#"<p:sldLayout xmlns:p="urn:p" showMasterSp="true"/>"#, "t").unwrap();
+        assert!(enabled(&on_true));
+        let default = xml::parse_doc(r#"<p:sldLayout xmlns:p="urn:p"/>"#, "t").unwrap();
+        assert!(enabled(&default));
+    }
+
+    #[test]
+    fn group_flip_negates_child_rotation() {
+        let mut node = PptxNode::shape("a".to_string());
+        node.x = 0.0;
+        node.y = 0.0;
+        node.w = 100.0;
+        node.h = 100.0;
+        node.rotation = 90.0;
+        transform_node(&mut node, &group_xfrm(0.0, true, false));
+        assert_eq!(node.rotation, 270.0);
+        assert!(node.flip_h);
+        assert!(!node.flip_v);
+    }
+
+    #[test]
+    fn group_flip_and_rotation_combine_with_child_rotation() {
+        let mut node = PptxNode::shape("a".to_string());
+        node.x = 0.0;
+        node.y = 0.0;
+        node.w = 100.0;
+        node.h = 100.0;
+        node.rotation = 90.0;
+        transform_node(&mut node, &group_xfrm(30.0, false, true));
+        assert_eq!(node.rotation, 300.0);
+        assert!(node.flip_v);
+    }
+
+    #[test]
+    fn double_group_flip_preserves_child_rotation() {
+        let mut node = PptxNode::shape("a".to_string());
+        node.x = 0.0;
+        node.y = 0.0;
+        node.w = 100.0;
+        node.h = 100.0;
+        node.rotation = 90.0;
+        transform_node(&mut node, &group_xfrm(0.0, true, true));
+        assert_eq!(node.rotation, 90.0);
+        assert!(node.flip_h);
+        assert!(node.flip_v);
+    }
+
+    #[test]
+    fn parses_outer_shadow_effect() {
+        let xml = r#"<p:spPr xmlns:p="urn:p" xmlns:a="urn:a">
+            <a:effectLst>
+              <a:outerShdw blurRad="63500" dist="38100" dir="2700000" algn="ctr" rotWithShape="0">
+                <a:prstClr val="black"><a:alpha val="40000"/></a:prstClr>
+              </a:outerShdw>
+            </a:effectLst>
+          </p:spPr>"#;
+        let doc = xml::parse_doc(xml, "shadow").unwrap();
+        let shadow =
+            parse_shape_shadow(doc.root_element(), &Theme::default(), &ColorMap::default())
+                .expect("shadow");
+        assert_eq!(shadow.color, "rgba(0, 0, 0, 0.4)");
+        assert_eq!(shadow.blur_emu, 63_500.0);
+        assert!(shadow.offset_x_emu > 0.0);
+        assert!(shadow.offset_y_emu > 0.0);
+    }
+
+    #[test]
+    fn cell_borders_preserve_each_side_independently() {
+        let xml = r#"<a:tcPr xmlns:a="urn:a">
+            <a:lnT><a:noFill/></a:lnT>
+            <a:lnR w="12700"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:lnR>
+            <a:lnB w="12700"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnB>
+          </a:tcPr>"#;
+        let doc = xml::parse_doc(xml, "tcPr").unwrap();
+        let borders =
+            parse_cell_borders(doc.root_element(), &Theme::default(), &ColorMap::default())
+                .expect("should have borders");
+        assert!(borders.top.is_none());
+        assert!(borders.left.is_none());
+        let right = borders.right.expect("right border");
+        assert_eq!(right.color, "#00FF00");
+        assert_eq!(right.width_emu, 12_700.0);
+        let bottom = borders.bottom.expect("bottom border");
+        assert_eq!(bottom.color, "#FF0000");
+        assert_eq!(bottom.width_emu, 12_700.0);
+    }
 }

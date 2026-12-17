@@ -232,6 +232,7 @@ export default {
         zoomIn: 'Zoom in',
         zoomOut: 'Zoom out',
         notes: 'Notes',
+        noNotes: 'No notes for this slide',
         unsupported: {
             chart: 'Chart',
             smartart: 'SmartArt',

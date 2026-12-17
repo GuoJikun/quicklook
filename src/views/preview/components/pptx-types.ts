@@ -8,6 +8,13 @@ export interface PptxGradientStop {
 export type PptxFill =
     | { type: 'solid'; color: string }
     | { type: 'linear_gradient'; angle_deg: number; stops: PptxGradientStop[] }
+    | {
+          type: 'radial_gradient'
+          cx: number
+          cy: number
+          r: number
+          stops: PptxGradientStop[]
+      }
     | { type: 'pattern'; preset: string; fg_color: string; bg_color: string }
     | { type: 'blip'; src: string; source_part: string }
 
@@ -15,6 +22,20 @@ export interface PptxStroke {
     color: string
     width_emu: number
     dash?: string
+}
+
+export interface PptxBorders {
+    top?: PptxStroke
+    right?: PptxStroke
+    bottom?: PptxStroke
+    left?: PptxStroke
+}
+
+export interface PptxShadow {
+    color: string
+    blur_emu: number
+    offset_x_emu: number
+    offset_y_emu: number
 }
 
 export interface PptxCrop {
@@ -78,6 +99,8 @@ export interface PptxNode {
     flip_v: boolean
     fill?: PptxFill
     stroke?: PptxStroke
+    borders?: PptxBorders
+    shadow?: PptxShadow
     preset?: string
     path?: string
     text?: PptxTextBody

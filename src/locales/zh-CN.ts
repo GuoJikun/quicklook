@@ -232,6 +232,7 @@ export default {
         zoomIn: '放大',
         zoomOut: '缩小',
         notes: '备注',
+        noNotes: '本页没有备注',
         unsupported: {
             chart: '图表',
             smartart: 'SmartArt',

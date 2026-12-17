@@ -129,6 +129,12 @@ pub(crate) enum FillTemplate {
         angle_deg: f64,
         stops: Vec<(f64, ColorTemplate)>,
     },
+    RadialGradient {
+        cx: f64,
+        cy: f64,
+        r: f64,
+        stops: Vec<(f64, ColorTemplate)>,
+    },
     Pattern {
         preset: String,
         fg: ColorTemplate,
@@ -168,6 +174,21 @@ impl FillTemplate {
                     _ => Some(PptxFill::LinearGradient { angle_deg: *angle_deg, stops }),
                 }
             },
+            FillTemplate::RadialGradient { cx, cy, r, stops } => {
+                let stops: Vec<PptxGradientStop> = stops
+                    .iter()
+                    .filter_map(|(pos, ct)| {
+                        theme
+                            .resolve_color_template_for(ct, map, ph)
+                            .map(|color| PptxGradientStop { pos: *pos, color })
+                    })
+                    .collect();
+                match stops.len() {
+                    0 => None,
+                    1 => Some(PptxFill::Solid { color: stops[0].color.clone() }),
+                    _ => Some(PptxFill::RadialGradient { cx: *cx, cy: *cy, r: *r, stops }),
+                }
+            },
             FillTemplate::Pattern { preset, fg, bg } => {
                 let fg_color = theme.resolve_color_template_for(fg, map, ph)?;
                 let bg_color = theme.resolve_color_template_for(bg, map, ph)?;
@@ -205,11 +226,29 @@ pub(crate) fn parse_fill_template(node: XmlNode<'_, '_>) -> Option<FillTemplate>
                     stops.push((pos, ct));
                 }
             }
-            let angle_deg = xml::child(node, "lin")
-                .and_then(|lin| xml::attr_f64(lin, "ang"))
-                .map(|ang| ang / 60_000.0)
-                .unwrap_or(0.0);
-            Some(FillTemplate::LinearGradient { angle_deg, stops })
+            stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some(lin) = xml::child(node, "lin") {
+                let angle_deg = xml::attr_f64(lin, "ang")
+                    .map(|ang| ang / 60_000.0)
+                    .unwrap_or(0.0);
+                return Some(FillTemplate::LinearGradient { angle_deg, stops });
+            }
+            if let Some(path) = xml::child(node, "path") {
+                let (mut cx, mut cy) = (0.5, 0.5);
+                if let Some(rect) = xml::child(path, "fillToRect") {
+                    let l = xml::attr_pct(rect, "l").unwrap_or(0.0).clamp(0.0, 1.0);
+                    let t = xml::attr_pct(rect, "t").unwrap_or(0.0).clamp(0.0, 1.0);
+                    let r = xml::attr_pct(rect, "r").unwrap_or(0.0).clamp(0.0, 1.0);
+                    let b = xml::attr_pct(rect, "b").unwrap_or(0.0).clamp(0.0, 1.0);
+                    cx = ((l + (1.0 - r)) / 2.0).clamp(0.0, 1.0);
+                    cy = ((t + (1.0 - b)) / 2.0).clamp(0.0, 1.0);
+                }
+                let dx = cx.max(1.0 - cx);
+                let dy = cy.max(1.0 - cy);
+                let r = (dx * dx + dy * dy).sqrt().max(0.01);
+                return Some(FillTemplate::RadialGradient { cx, cy, r, stops });
+            }
+            Some(FillTemplate::LinearGradient { angle_deg: 0.0, stops })
         },
         "pattFill" => {
             let preset = xml::attr(node, "prst")?.to_string();
@@ -371,6 +410,30 @@ mod tests {
         </a:fmtScheme>
       </a:themeElements>
     </a:theme>"#;
+
+    #[test]
+    fn parses_radial_gradient_path_fill() {
+        let xml = r#"<a:gradFill xmlns:a="urn:a">
+          <a:gsLst>
+            <a:gs pos="0"><a:srgbClr val="FFFFFF"/></a:gs>
+            <a:gs pos="100000"><a:srgbClr val="000000"/></a:gs>
+          </a:gsLst>
+          <a:path path="circle">
+            <a:fillToRect l="50000" t="50000" r="50000" b="50000"/>
+          </a:path>
+        </a:gradFill>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let tpl = parse_fill_template(doc.root_element()).expect("gradFill");
+        match tpl {
+            FillTemplate::RadialGradient { cx, cy, r, stops } => {
+                assert!((cx - 0.5).abs() < 1e-9);
+                assert!((cy - 0.5).abs() < 1e-9);
+                assert!((r - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9);
+                assert_eq!(stops.len(), 2);
+            },
+            other => panic!("expected radial gradient, got {other:?}"),
+        }
+    }
 
     #[test]
     fn parses_theme_colors_fonts_and_styles() {

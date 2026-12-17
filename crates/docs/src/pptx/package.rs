@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::PathBuf;
 
-use quicklook_cache::{CacheDir, file_key};
+use quicklook_cache::{CacheDir, cache_key, content_hash, write_atomic};
 use quicklook_error::{QuickLookError, Result};
 use zip::ZipArchive;
 
@@ -143,6 +143,92 @@ fn classify_ole(path: &str) -> QuickLookError {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MediaKind {
+    /// WebView2 可直接渲染的位图或 SVG，保持原样。
+    Browser,
+    /// 浏览器不支持的矢量图（EMF/WMF），转成 SVG。
+    Vector,
+    /// 浏览器不支持的位图（如 TIFF），转成 WebP。
+    Raster,
+}
+
+fn media_extension(part: &str) -> String {
+    part.rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn sniff_media_kind(bytes: &[u8]) -> Option<MediaKind> {
+    const BROWSER_MAGIC: &[&[u8]] = &[
+        b"\x89PNG\r\n\x1a\n",
+        b"\xFF\xD8\xFF",
+        b"GIF87a",
+        b"GIF89a",
+        b"BM",
+        b"\x00\x00\x01\x00",
+    ];
+    if BROWSER_MAGIC.iter().any(|magic| bytes.starts_with(magic)) {
+        return Some(MediaKind::Browser);
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some(MediaKind::Browser);
+    }
+    if bytes.len() >= 12
+        && &bytes[4..8] == b"ftyp"
+        && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis")
+    {
+        return Some(MediaKind::Browser);
+    }
+    if bytes.len() >= 44 && &bytes[40..44] == b" EMF" {
+        return Some(MediaKind::Vector);
+    }
+    if bytes.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) || bytes.starts_with(&[0x01, 0x00, 0x09, 0x00])
+    {
+        return Some(MediaKind::Vector);
+    }
+    let prefix = &bytes[..bytes.len().min(2048)];
+    let text = String::from_utf8_lossy(prefix);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with('<') && trimmed.to_ascii_lowercase().contains("<svg") {
+        return Some(MediaKind::Browser);
+    }
+    None
+}
+
+fn classify_media(part: &str, bytes: &[u8]) -> MediaKind {
+    match media_extension(part).as_str() {
+        "emf" | "wmf" => return MediaKind::Vector,
+        "png" | "jpg" | "jpeg" | "jfif" | "pjpeg" | "pjp" | "gif" | "bmp" | "webp" | "svg"
+        | "ico" | "avif" => return MediaKind::Browser,
+        "tif" | "tiff" => return MediaKind::Raster,
+        _ => {},
+    }
+    sniff_media_kind(bytes).unwrap_or(MediaKind::Raster)
+}
+
+const PPTX_CACHE_VERSION: &[u8] = b"pptx-source-v1";
+const MEDIA_CACHE_VERSION: &[u8] = b"pptx-media-v1";
+
+fn convert_metafile_to_svg(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    emf_core::converter::convert_to_svg(bytes).map_err(|e| e.to_string())
+}
+
+fn convert_raster_to_webp(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("识别图片格式失败: {e}"))?;
+    let image = reader.decode().map_err(|e| format!("解码图片失败: {e}"))?;
+    let rgba = image.to_rgba8();
+    let mut out = Vec::new();
+    let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+    rgba.write_with_encoder(encoder)
+        .map_err(|e| format!("编码 WebP 失败: {e}"))?;
+    Ok(out)
+}
+
 pub(crate) struct Package {
     archive: ZipArchive<File>,
     part_index: HashMap<String, String>,
@@ -151,7 +237,6 @@ pub(crate) struct Package {
     total_read: u64,
     limits: PptxLimits,
     extracted: HashMap<String, String>,
-    asset_counter: u32,
 }
 
 impl Package {
@@ -177,8 +262,9 @@ impl Package {
         for name in archive.file_names() {
             part_index.insert(name.to_lowercase(), name.to_string());
         }
-        let cache_dir =
-            CacheDir::new("quicklook_pptx").file_path(format!("{:016x}", file_key(path)));
+        let source_digest = content_hash(path)?;
+        let source_key = cache_key(&[PPTX_CACHE_VERSION, &source_digest]);
+        let cache_dir = CacheDir::new("quicklook_pptx").file_path(source_key);
         Ok(Self {
             archive,
             part_index,
@@ -187,7 +273,6 @@ impl Package {
             total_read: 0,
             limits,
             extracted: HashMap::new(),
-            asset_counter: 0,
         })
     }
 
@@ -259,7 +344,9 @@ impl Package {
         resolve_target(base_part, &rel.target)
     }
 
-    /// 提取媒体部件到 `%TEMP%/quicklook_pptx/<file_key>/`，返回缓存绝对路径。
+    /// 提取媒体部件到 `%TEMP%/quicklook_pptx/<source_digest>/`，返回缓存绝对路径。
+    /// 浏览器不支持的矢量图（EMF/WMF）转 SVG，不支持的位图（TIFF 等）转 WebP。
+    /// 缓存文件按媒体内容的 BLAKE3 摘要命名，避免同名/同路径媒体冲突并支持内容去重。
     pub fn extract_media(&mut self, part: &str) -> Result<String> {
         let key = part.trim_start_matches('/').to_string();
         if let Some(path) = self.extracted.get(&key) {
@@ -268,29 +355,49 @@ impl Package {
         let Some(bytes) = self.read_part(&key)? else {
             return Err(QuickLookError::PptxParse(format!("缺少媒体部件: {key}")));
         };
-        let raw_name = key.rsplit('/').next().unwrap_or("asset");
-        let mut safe: String = raw_name
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-            .collect();
-        if safe.is_empty() || safe == "." || safe == ".." {
-            self.asset_counter = self.asset_counter.wrapping_add(1);
-            safe = format!("asset_{}.bin", self.asset_counter);
-        }
+        let kind = classify_media(&key, &bytes);
+        let ext = match kind {
+            MediaKind::Browser => {
+                let ext = media_extension(&key);
+                if ext.is_empty() {
+                    "bin".to_string()
+                } else {
+                    ext
+                }
+            },
+            MediaKind::Vector => "svg".to_string(),
+            MediaKind::Raster => "webp".to_string(),
+        };
+        let kind_tag: &[u8] = match kind {
+            MediaKind::Browser => b"browser",
+            MediaKind::Vector => b"vector",
+            MediaKind::Raster => b"raster",
+        };
+        let digest = cache_key(&[MEDIA_CACHE_VERSION, kind_tag, ext.as_bytes(), &bytes]);
+        let file_name = format!("{digest}.{ext}");
         std::fs::create_dir_all(&self.cache_dir)
             .map_err(|e| QuickLookError::Io(format!("创建演示文稿缓存目录失败: {e}")))?;
-        let path = self.cache_dir.join(&safe);
+        let path = self.cache_dir.join(&file_name);
         if !path.starts_with(&self.cache_dir) {
             return Err(QuickLookError::PptxParse("媒体路径越界".to_string()));
         }
-        let tmp = self
-            .cache_dir
-            .join(format!(".tmp-{}-{safe}", self.asset_counter));
-        std::fs::write(&tmp, &bytes)
-            .map_err(|e| QuickLookError::Io(format!("写入媒体缓存失败: {e}")))?;
-        std::fs::rename(&tmp, &path)
-            .map_err(|e| QuickLookError::Io(format!("保存媒体缓存失败: {e}")))?;
         let out = path.to_string_lossy().to_string();
+        if path.exists() {
+            self.extracted.insert(key, out.clone());
+            return Ok(out);
+        }
+        let converted = match kind {
+            MediaKind::Browser => None,
+            MediaKind::Vector => Some(convert_metafile_to_svg(&bytes).map_err(|e| {
+                QuickLookError::PptxParse(format!("矢量图转 SVG 失败 ({key}): {e}"))
+            })?),
+            MediaKind::Raster => Some(convert_raster_to_webp(&bytes).map_err(|e| {
+                QuickLookError::PptxParse(format!("位图转 WebP 失败 ({key}): {e}"))
+            })?),
+        };
+        let data = converted.as_deref().unwrap_or(bytes.as_slice());
+        write_atomic(&path, data)
+            .map_err(|e| QuickLookError::Io(format!("保存媒体缓存失败: {e}")))?;
         self.extracted.insert(key, out.clone());
         Ok(out)
     }
@@ -321,6 +428,82 @@ mod tests {
         assert!(resolve_target("ppt/slides/slide1.xml", "../../../etc/passwd").is_none());
         assert!(resolve_target("ppt/slides/slide1.xml", "https://example.com/a.png").is_none());
         assert!(resolve_target("ppt/slides/slide1.xml", "").is_none());
+    }
+
+    #[test]
+    fn media_classification_picks_svg_for_vector_and_webp_for_raster() {
+        assert_eq!(classify_media("ppt/media/a.emf", b"x"), MediaKind::Vector);
+        assert_eq!(classify_media("ppt/media/a.wmf", b"x"), MediaKind::Vector);
+        assert_eq!(classify_media("ppt/media/a.tiff", b"x"), MediaKind::Raster);
+        assert_eq!(
+            classify_media("ppt/media/a.png", b"\x89PNG\r\n\x1a\n"),
+            MediaKind::Browser
+        );
+        assert_eq!(
+            classify_media("ppt/media/a.svg", b"<svg/>"),
+            MediaKind::Browser
+        );
+        let mut emf = vec![0u8; 48];
+        emf[40..44].copy_from_slice(b" EMF");
+        assert_eq!(classify_media("ppt/media/asset", &emf), MediaKind::Vector);
+    }
+
+    fn minimal_emf() -> Vec<u8> {
+        let mut out = Vec::new();
+        let push_u16 = |out: &mut Vec<u8>, v: u16| out.extend_from_slice(&v.to_le_bytes());
+        let push_i32 = |out: &mut Vec<u8>, v: i32| out.extend_from_slice(&v.to_le_bytes());
+        let push_u32 = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
+        push_u32(&mut out, 1); // EMR_HEADER
+        push_u32(&mut out, 88);
+        for v in [0, 0, 100, 100] {
+            push_i32(&mut out, v);
+        }
+        for v in [0, 0, 10_000, 10_000] {
+            push_i32(&mut out, v);
+        }
+        push_u32(&mut out, 0x464D_4520); // " EMF"
+        push_u32(&mut out, 0x0001_0000);
+        push_u32(&mut out, 108); // nBytes
+        push_u32(&mut out, 2); // nRecords
+        push_u16(&mut out, 1);
+        push_u16(&mut out, 0);
+        push_u32(&mut out, 0); // nDescription
+        push_u32(&mut out, 0); // offDescription
+        push_u32(&mut out, 0); // nPalEntries
+        push_i32(&mut out, 1280);
+        push_i32(&mut out, 720);
+        push_i32(&mut out, 338);
+        push_i32(&mut out, 190);
+        assert_eq!(out.len(), 88);
+        push_u32(&mut out, 14); // EMR_EOF
+        push_u32(&mut out, 20);
+        push_u32(&mut out, 0);
+        push_u32(&mut out, 0);
+        push_u32(&mut out, 20);
+        assert_eq!(out.len(), 108);
+        out
+    }
+
+    #[test]
+    fn converts_emf_to_svg() {
+        let svg = convert_metafile_to_svg(&minimal_emf()).expect("emf should convert to svg");
+        let text = String::from_utf8_lossy(&svg);
+        assert!(text.contains("<svg"), "{text}");
+    }
+
+    #[test]
+    fn converts_tiff_to_webp() {
+        use image::ImageEncoder;
+        let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::codecs::tiff::TiffEncoder::new(&mut cursor)
+            .write_image(image.as_raw(), 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let tiff = cursor.into_inner();
+        let webp = convert_raster_to_webp(&tiff).expect("tiff should convert to webp");
+        assert!(webp.starts_with(b"RIFF") && &webp[8..12] == b"WEBP");
+        let decoded = image::load_from_memory_with_format(&webp, image::ImageFormat::WebP).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (2, 2));
     }
 
     #[test]

@@ -84,6 +84,7 @@ const pptxRef = ref<InstanceType<typeof PptxViewer>>()
 const pptxDeck = ref<PptxDeck>()
 const pptxState = ref<PptxState>({ current: 1, total: 0, zoom: 1 })
 const slidesOpen = ref(false)
+const notesOpen = ref(false)
 const pptxPageDraft = ref('1')
 const pptxPageFocused = ref(false)
 const docError = ref('')
@@ -96,6 +97,10 @@ const pdfPath = computed(() => (fileInfo.value?.path as string) ?? '')
 const zoomPct = computed(() => Math.round(pdfState.value.zoom * 100))
 const pptxZoomPct = computed(() => Math.round(pptxState.value.zoom * 100))
 const pptxSlides = computed(() => pptxDeck.value?.slides ?? [])
+const pptxNotes = computed(() => {
+    const slide = pptxSlides.value[pptxState.value.current - 1]
+    return slide?.notes ?? ''
+})
 const pptxTitles = computed(() =>
     pptxSlides.value.map((slide, index) => {
         for (const node of slide.nodes) {
@@ -223,6 +228,14 @@ const closeSlides = () => {
     slidesOpen.value = false
 }
 
+const toggleNotes = () => {
+    notesOpen.value = !notesOpen.value
+}
+
+const closeNotes = () => {
+    notesOpen.value = false
+}
+
 const jumpToPptxSlide = (index: number) => {
     pptxRef.value?.goToSlide(index + 1)
     if (slidesOpen.value && window.innerWidth < DRAWER_AUTO_CLOSE_W) closeSlides()
@@ -244,6 +257,11 @@ const onKeydown = (event: KeyboardEvent) => {
     if (slidesOpen.value) {
         event.stopPropagation()
         closeSlides()
+        return
+    }
+    if (notesOpen.value) {
+        event.stopPropagation()
+        closeNotes()
     }
 }
 
@@ -270,6 +288,7 @@ const load = async () => {
     docError.value = ''
     pptxDeck.value = undefined
     slidesOpen.value = false
+    notesOpen.value = false
     fileInfo.value = route?.query as unknown as FileInfo
 
     // PDF 直接走 PdfViewer 组件
@@ -322,7 +341,7 @@ watch(tocOpen, () => {
     void nextTick().then(() => pdfRef.value?.refit())
 })
 
-watch(slidesOpen, () => {
+watch([slidesOpen, notesOpen], () => {
     void nextTick().then(() => pptxRef.value?.refit())
 })
 
@@ -426,6 +445,15 @@ watch(
                 >
                     <el-icon><List16Regular /></el-icon>
                     {{ t('pptx.slides') }}
+                </button>
+                <button
+                    class="pv-tb-btn is-text"
+                    type="button"
+                    :aria-pressed="notesOpen"
+                    :title="t('pptx.notes')"
+                    @click="toggleNotes"
+                >
+                    {{ t('pptx.notes') }}
                 </button>
 
                 <i class="pv-tb-sep"></i>
@@ -572,6 +600,12 @@ watch(
                             class="pptx-canvas"
                             @state="onPptxState"
                         />
+                        <aside v-if="notesOpen" class="pptx-notes pv-scroll">
+                            <p v-if="!pptxNotes" class="pptx-notes-empty">
+                                {{ t('pptx.noNotes') }}
+                            </p>
+                            <div v-else class="pptx-notes-text">{{ pptxNotes }}</div>
+                        </aside>
                     </div>
                 </template>
                 <Excel v-else-if="type === DocType.Excel" :data="content as Array<Sheet>" />

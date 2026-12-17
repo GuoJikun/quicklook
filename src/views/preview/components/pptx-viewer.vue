@@ -8,6 +8,7 @@ import type {
     PptxNode,
     PptxParagraph,
     PptxRun,
+    PptxBorders,
     PptxState,
     PptxStroke,
     PptxTextBody,
@@ -43,11 +44,22 @@ const DEFAULT_FONT_SIZE = 18
 
 interface GradientDef {
     id: string
+    kind: 'linear' | 'radial'
     x1: number
     y1: number
     x2: number
     y2: number
+    cx: number
+    cy: number
+    r: number
     stops: { offset: string; color: string }[]
+}
+
+interface PatternShape {
+    d: string
+    fill?: 'fg' | 'bg'
+    stroke?: 'fg' | 'bg'
+    strokeWidth?: number
 }
 
 interface PatternDef {
@@ -55,7 +67,7 @@ interface PatternDef {
     fg: string
     bg: string
     size: number
-    strokeWidth: number
+    shapes: PatternShape[]
 }
 
 interface ClipDef {
@@ -85,6 +97,14 @@ interface RenderStroke {
     dasharray?: string
 }
 
+interface RenderBorderLine {
+    x1: number
+    y1: number
+    x2: number
+    y2: number
+    stroke: RenderStroke
+}
+
 interface RenderRun {
     text: string
     style: Record<string, string>
@@ -111,9 +131,13 @@ interface RenderedNode {
     fillPaint: string
     fillImage?: RenderImage
     stroke?: RenderStroke
+    pathStroke?: RenderStroke
+    shadowStyle?: Record<string, string>
+    borderLines: RenderBorderLine[]
     image?: RenderImage
     strokeBox?: RenderStroke
     text?: RenderText
+    textTransform?: string
     label?: string
     labelSize?: number
     labelStroke?: RenderStroke
@@ -157,6 +181,234 @@ const rectPath = (w: number, h: number) =>
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 
+const buildPatternShapes = (presetRaw: string, size: number, strokeWidth: number): PatternShape[] => {
+    const preset = (presetRaw || 'pct50').trim()
+    const f = (v: number) => String(Math.round(v * 100) / 100)
+    const line = (
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        stroke: 'fg' | 'bg' = 'fg',
+        width = strokeWidth,
+    ): PatternShape => ({
+        d: `M ${f(x1)} ${f(y1)} L ${f(x2)} ${f(y2)}`,
+        stroke,
+        strokeWidth: width,
+    })
+    const dot = (
+        cx: number,
+        cy: number,
+        r: number,
+        fill: 'fg' | 'bg' = 'fg',
+    ): PatternShape => ({
+        d: `M ${f(cx - r)} ${f(cy)} a ${f(r)} ${f(r)} 0 1 0 ${f(2 * r)} 0 a ${f(r)} ${f(r)} 0 1 0 ${f(-2 * r)} 0 Z`,
+        fill,
+    })
+    const rect = (x: number, y: number, w: number, h: number, fill: 'fg' | 'bg' = 'fg'): PatternShape => ({
+        d: `M ${f(x)} ${f(y)} L ${f(x + w)} ${f(y)} L ${f(x + w)} ${f(y + h)} L ${f(x)} ${f(y + h)} Z`,
+        fill,
+    })
+    const mid = size / 2
+    const thin = Math.max(strokeWidth * 0.5, 0.01)
+    const thick = strokeWidth * 2
+    const gridDots = (count: number, fill: 'fg' | 'bg', radius: number) => {
+        const shapes: PatternShape[] = []
+        const cols = 4
+        const total = cols * cols
+        for (let i = 0; i < Math.min(count, total); i++) {
+            const col = i % cols
+            const row = Math.floor(i / cols)
+            shapes.push(dot(((col + 0.5) / cols) * size, ((row + 0.5) / cols) * size, radius, fill))
+        }
+        return shapes
+    }
+
+    const pctMatch = /^pct(\d+)$/.exec(preset)
+    if (pctMatch) {
+        const pct = Math.min(100, Math.max(0, Number(pctMatch[1])))
+        const radius = Math.max(size * 0.08, strokeWidth * 0.45)
+        if (pct >= 50) {
+            const holes = Math.round((16 * (100 - pct)) / 100)
+            return [rect(0, 0, size, size), ...gridDots(holes, 'bg', radius)]
+        }
+        const dots = Math.max(1, Math.round((16 * pct) / 100))
+        return gridDots(dots, 'fg', radius)
+    }
+
+    switch (preset) {
+        case 'solidFg':
+        case 'solidBg':
+            return [rect(0, 0, size, size, preset === 'solidFg' ? 'fg' : 'bg')]
+        case 'horz':
+            return [line(0, mid, size, mid)]
+        case 'ltHorz':
+            return [line(0, mid, size, mid, 'fg', thin)]
+        case 'dkHorz':
+            return [line(0, mid, size, mid, 'fg', thick)]
+        case 'narHorz':
+            return [line(0, size * 0.25, size, size * 0.25), line(0, size * 0.75, size, size * 0.75)]
+        case 'dashHorz':
+            return [line(0, mid, size * 0.45, mid), line(size * 0.55, mid, size, mid)]
+        case 'vert':
+            return [line(mid, 0, mid, size)]
+        case 'ltVert':
+            return [line(mid, 0, mid, size, 'fg', thin)]
+        case 'dkVert':
+            return [line(mid, 0, mid, size, 'fg', thick)]
+        case 'narVert':
+            return [line(size * 0.25, 0, size * 0.25, size), line(size * 0.75, 0, size * 0.75, size)]
+        case 'dashVert':
+            return [line(mid, 0, mid, size * 0.45), line(mid, size * 0.55, mid, size)]
+        case 'cross':
+            return [line(0, mid, size, mid), line(mid, 0, mid, size)]
+        case 'diagCross':
+            return [line(0, 0, size, size), line(0, size, size, 0)]
+        case 'dnDiag':
+            return [line(0, 0, size, size)]
+        case 'upDiag':
+            return [line(0, size, size, 0)]
+        case 'ltDnDiag':
+            return [line(0, 0, size, size, 'fg', thin)]
+        case 'ltUpDiag':
+            return [line(0, size, size, 0, 'fg', thin)]
+        case 'dkDnDiag':
+            return [line(0, 0, size, size, 'fg', thick)]
+        case 'dkUpDiag':
+            return [line(0, size, size, 0, 'fg', thick)]
+        case 'wdDnDiag':
+            return [line(0, 0, size, size, 'fg', thick * 1.4)]
+        case 'wdUpDiag':
+            return [line(0, size, size, 0, 'fg', thick * 1.4)]
+        case 'dashDnDiag':
+            return [line(0, 0, size * 0.4, size * 0.4), line(size * 0.5, size * 0.5, size * 0.9, size * 0.9)]
+        case 'dashUpDiag':
+            return [line(0, size, size * 0.4, size * 0.6), line(size * 0.5, size * 0.5, size * 0.9, size * 0.1)]
+        case 'smGrid':
+            return [
+                line(0, mid, size, mid, 'fg', thin),
+                line(mid, 0, mid, size, 'fg', thin),
+                line(0, 0, size, 0, 'fg', thin),
+                line(0, 0, 0, size, 'fg', thin),
+            ]
+        case 'lgGrid':
+            return [line(0, mid, size, mid), line(mid, 0, mid, size)]
+        case 'dotGrid': {
+            const r = Math.max(size * 0.1, strokeWidth * 0.5)
+            return [dot(0, 0, r), dot(size, 0, r), dot(0, size, r), dot(size, size, r)]
+        }
+        case 'smCheck':
+        case 'lgCheck': {
+            const cells = preset === 'smCheck' ? 4 : 2
+            const cell = size / cells
+            const shapes: PatternShape[] = []
+            for (let row = 0; row < cells; row++) {
+                for (let col = 0; col < cells; col++) {
+                    if ((row + col) % 2 === 0) shapes.push(rect(col * cell, row * cell, cell, cell))
+                }
+            }
+            return shapes
+        }
+        case 'smConfetti':
+        case 'lgConfetti': {
+            const r = Math.max(size * (preset === 'smConfetti' ? 0.07 : 0.11), strokeWidth * 0.4)
+            const pts: [number, number][] =
+                preset === 'smConfetti'
+                    ? [
+                          [0.2, 0.15],
+                          [0.7, 0.3],
+                          [0.45, 0.55],
+                          [0.15, 0.8],
+                          [0.8, 0.75],
+                      ]
+                    : [
+                          [0.25, 0.25],
+                          [0.75, 0.6],
+                      ]
+            return pts.map(([x, y]) => dot(x * size, y * size, r))
+        }
+        case 'horzBrick':
+            return [
+                line(0, mid, size, mid),
+                line(0, 0, 0, mid),
+                line(mid, mid, mid, size),
+            ]
+        case 'diagBrick':
+            return [
+                line(0, 0, size, size, 'fg', thin),
+                line(0, mid, mid, 0),
+                line(mid, size, size, mid),
+            ]
+        case 'solidDmnd':
+            return [{ d: `M ${f(mid)} 0 L ${f(size)} ${f(mid)} L ${f(mid)} ${f(size)} L 0 ${f(mid)} Z`, fill: 'fg' }]
+        case 'openDmnd':
+            return [
+                {
+                    d: `M ${f(mid)} 0 L ${f(size)} ${f(mid)} L ${f(mid)} ${f(size)} L 0 ${f(mid)} Z`,
+                    stroke: 'fg',
+                    strokeWidth,
+                },
+            ]
+        case 'dotDmnd':
+            return [
+                dot(0, 0, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(size, 0, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(0, size, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(size, size, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(mid, 0, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(0, mid, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(size, mid, Math.max(size * 0.08, strokeWidth * 0.4)),
+                dot(mid, size, Math.max(size * 0.08, strokeWidth * 0.4)),
+            ]
+        case 'plaid':
+            return [
+                line(mid, 0, mid, size, 'fg', thick),
+                line(0, mid, size, mid, 'fg', thick),
+                line(0, 0, size, 0, 'fg', thin),
+                line(0, size, size, size, 'fg', thin),
+            ]
+        case 'weave':
+            return [
+                line(0, size * 0.25, size * 0.75, size * 0.25),
+                line(size * 0.25, 0, size * 0.25, size * 0.75),
+                line(size * 0.25, size * 0.75, size, size * 0.75),
+                line(size * 0.75, size * 0.25, size * 0.75, size),
+            ]
+        case 'wave':
+            return [
+                {
+                    d: `M 0 ${f(mid)} Q ${f(size * 0.25)} 0 ${f(mid)} ${f(mid)} T ${f(size)} ${f(mid)}`,
+                    stroke: 'fg',
+                    strokeWidth,
+                },
+            ]
+        case 'zigZag':
+            return [
+                {
+                    d: `M 0 ${f(size * 0.75)} L ${f(size * 0.25)} ${f(size * 0.25)} L ${f(mid)} ${f(size * 0.75)} L ${f(size * 0.75)} ${f(size * 0.25)} L ${f(size)} ${f(size * 0.75)}`,
+                    stroke: 'fg',
+                    strokeWidth,
+                },
+            ]
+        case 'sphere':
+            return [
+                dot(mid, mid, size * 0.22),
+                dot(mid, mid, size * 0.1, 'bg'),
+            ]
+        case 'trellis':
+            return [
+                line(0, 0, size, size, 'fg', thin),
+                line(0, size, size, 0, 'fg', thin),
+                line(0, mid, size, mid, 'fg', thin),
+                line(mid, 0, mid, size, 'fg', thin),
+            ]
+        case 'divot':
+        case 'shingle':
+        default:
+            return [line(0, size, size, 0)]
+    }
+}
+
 /** 将后端填充模型转换为 SVG paint（blip 图片由调用方叠加并裁剪） */
 const buildFillPaint = (
     fill: PptxFill | null | undefined,
@@ -177,10 +429,35 @@ const buildFillPaint = (
             const id = `pl-grad-${key}`
             defs.gradients.push({
                 id,
+                kind: 'linear',
                 x1: 0.5 - dx,
                 y1: 0.5 - dy,
                 x2: 0.5 + dx,
                 y2: 0.5 + dy,
+                cx: 0.5,
+                cy: 0.5,
+                r: 0.5,
+                stops: stops.map(stop => ({
+                    offset: `${clamp01(stop.pos) * 100}%`,
+                    color: stop.color || '#000000',
+                })),
+            })
+            return `url(#${id})`
+        }
+        case 'radial_gradient': {
+            const stops = fill.stops ?? []
+            if (stops.length === 0) return 'none'
+            const id = `pl-grad-${key}`
+            defs.gradients.push({
+                id,
+                kind: 'radial',
+                x1: 0,
+                y1: 0.5,
+                x2: 1,
+                y2: 0.5,
+                cx: clamp01(fill.cx ?? 0.5),
+                cy: clamp01(fill.cy ?? 0.5),
+                r: Math.max(0.01, Number.isFinite(fill.r) ? fill.r : 0.5),
                 stops: stops.map(stop => ({
                     offset: `${clamp01(stop.pos) * 100}%`,
                     color: stop.color || '#000000',
@@ -190,12 +467,13 @@ const buildFillPaint = (
         }
         case 'pattern': {
             const id = `pl-pat-${key}`
+            const strokeWidth = Math.max(patternSize * 0.1, 1)
             defs.patterns.push({
                 id,
                 fg: fill.fg_color || '#000000',
                 bg: fill.bg_color || '#ffffff',
                 size: patternSize,
-                strokeWidth: Math.max(patternSize * 0.1, 1),
+                shapes: buildPatternShapes(fill.preset || 'pct50', patternSize, strokeWidth),
             })
             return `url(#${id})`
         }
@@ -228,6 +506,24 @@ const buildStroke = (stroke: PptxStroke): RenderStroke => {
     return { color: stroke.color || '#000000', width, dasharray }
 }
 
+const buildBorderLines = (
+    borders: PptxBorders | undefined,
+    w: number,
+    h: number,
+): RenderBorderLine[] => {
+    if (!borders) return []
+    const lines: RenderBorderLine[] = []
+    const push = (stroke: PptxStroke | undefined, x1: number, y1: number, x2: number, y2: number) => {
+        if (!stroke) return
+        lines.push({ x1, y1, x2, y2, stroke: buildStroke(stroke) })
+    }
+    push(borders.top, 0, 0, w, 0)
+    push(borders.right, w, 0, w, h)
+    push(borders.bottom, 0, h, w, h)
+    push(borders.left, 0, 0, 0, h)
+    return lines
+}
+
 const quoteFont = (name: string) => `'${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 const fontStack = (run: PptxRun): string => {
@@ -237,6 +533,9 @@ const fontStack = (run: PptxRun): string => {
         if (trimmed && !fonts.includes(trimmed)) fonts.push(trimmed)
     }
     add(run.font_family)
+    // 缺失的西文字体（如 Bell Gothic Std Black / Agency FB）用 Segoe UI 先兜底，
+    // 避免直接落到中文字体导致字宽变大、与相邻文本框重叠。
+    add('Segoe UI')
     add(run.font_family_ea)
     const stack = fonts.map(quoteFont)
     stack.push("'Microsoft YaHei'", "'PingFang SC'", "'Noto Sans CJK SC'", 'sans-serif')
@@ -291,7 +590,15 @@ const buildText = (body: PptxTextBody, w: number, h: number): RenderText => {
         fontSize: `${ptToCssPx(DEFAULT_FONT_SIZE)}px`,
     }
     const paragraphs = (body.paragraphs ?? []).map(paragraph => {
+        const runs = (paragraph.runs ?? []).map(run => ({
+            text: run.text ?? '',
+            style: buildRunStyle(run),
+        }))
+        const paragraphSizePt = paragraph.runs?.[0]?.size_pt || DEFAULT_FONT_SIZE
         const style: Record<string, string> = {
+            // 行盒的 strut 字号必须与正文一致，否则会沿用容器默认 18pt 行高，
+            // 导致 12pt 文本行距过大、文本框内文字被裁切。
+            fontSize: `${ptToCssPx(paragraphSizePt)}px`,
             textAlign: alignToCss(paragraph.align),
             marginTop: `${ptToCssPx(paragraph.space_before_pt ?? 0)}px`,
             marginBottom: `${ptToCssPx(paragraph.space_after_pt ?? 0)}px`,
@@ -301,12 +608,8 @@ const buildText = (body: PptxTextBody, w: number, h: number): RenderText => {
             lineHeight:
                 typeof paragraph.line_spacing === 'number' && paragraph.line_spacing > 0
                     ? String(paragraph.line_spacing)
-                    : '1.15',
+                    : '1.2',
         }
-        const runs = (paragraph.runs ?? []).map(run => ({
-            text: run.text ?? '',
-            style: buildRunStyle(run),
-        }))
         const empty = runs.every(run => !run.text) && !paragraph.bullet
         return { style, bullet: paragraph.bullet, runs, empty }
     })
@@ -329,6 +632,11 @@ const buildRenderedNode = (
     const scaleX = node.flip_h ? -1 : 1
     const scaleY = node.flip_v ? -1 : 1
     const transform = `translate(${cx} ${cy}) rotate(${rotation}) scale(${scaleX} ${scaleY}) translate(${-w / 2} ${-h / 2})`
+    // 翻转只作用于形状几何；文本保持正向可读（取消翻转），与 PowerPoint 一致。
+    const textTransform =
+        scaleX !== 1 || scaleY !== 1
+            ? `translate(${w / 2} ${h / 2}) scale(${scaleX} ${scaleY}) translate(${-w / 2} ${-h / 2})`
+            : undefined
 
     let kind: RenderedNode['kind'] =
         node.type === 'picture' ? 'picture' : node.type === 'unsupported' ? 'unsupported' : 'shape'
@@ -351,6 +659,17 @@ const buildRenderedNode = (
     }
 
     const stroke = node.stroke ? buildStroke(node.stroke) : undefined
+    // 相邻同色形状共边时 SVG 抗锯齿会漏出背景细缝；给无描边的纯色形状加一圈同色细描边遮住接缝。
+    const pathStroke =
+        stroke ??
+        (kind === 'shape' && !node.borders && node.fill?.type === 'solid'
+            ? { color: node.fill.color || '#000000', width: 9525 }
+            : undefined)
+    const shadowStyle = node.shadow
+        ? {
+              filter: `drop-shadow(${node.shadow.offset_x_emu}px ${node.shadow.offset_y_emu}px ${node.shadow.blur_emu}px ${node.shadow.color})`,
+          }
+        : undefined
     let image: RenderImage | undefined
     let label: string | undefined
     let labelSize: number | undefined
@@ -400,9 +719,13 @@ const buildRenderedNode = (
         fillPaint,
         fillImage,
         stroke,
+        pathStroke,
+        shadowStyle,
+        borderLines: buildBorderLines(node.borders, w, h),
         image,
         strokeBox: kind === 'picture' ? stroke : undefined,
         text: node.text ? buildText(node.text, w, h) : undefined,
+        textTransform,
         label,
         labelSize,
         labelStroke,
@@ -564,22 +887,40 @@ defineExpose({
                     :aria-label="t('pptx.slides')"
                 >
                     <defs>
-                        <linearGradient
+                        <template
                             v-for="gradient in renderSlide.defs.gradients"
                             :key="gradient.id"
-                            :id="gradient.id"
-                            :x1="gradient.x1"
-                            :y1="gradient.y1"
-                            :x2="gradient.x2"
-                            :y2="gradient.y2"
                         >
-                            <stop
-                                v-for="(stop, stopIndex) in gradient.stops"
-                                :key="stopIndex"
-                                :offset="stop.offset"
-                                :stop-color="stop.color"
-                            />
-                        </linearGradient>
+                            <linearGradient
+                                v-if="gradient.kind === 'linear'"
+                                :id="gradient.id"
+                                :x1="gradient.x1"
+                                :y1="gradient.y1"
+                                :x2="gradient.x2"
+                                :y2="gradient.y2"
+                            >
+                                <stop
+                                    v-for="(stop, stopIndex) in gradient.stops"
+                                    :key="stopIndex"
+                                    :offset="stop.offset"
+                                    :stop-color="stop.color"
+                                />
+                            </linearGradient>
+                            <radialGradient
+                                v-else
+                                :id="gradient.id"
+                                :cx="gradient.cx"
+                                :cy="gradient.cy"
+                                :r="gradient.r"
+                            >
+                                <stop
+                                    v-for="(stop, stopIndex) in gradient.stops"
+                                    :key="stopIndex"
+                                    :offset="stop.offset"
+                                    :stop-color="stop.color"
+                                />
+                            </radialGradient>
+                        </template>
                         <pattern
                             v-for="pattern in renderSlide.defs.patterns"
                             :key="pattern.id"
@@ -590,9 +931,25 @@ defineExpose({
                         >
                             <rect :width="pattern.size" :height="pattern.size" :fill="pattern.bg" />
                             <path
-                                :d="`M 0 ${pattern.size} L ${pattern.size} 0`"
-                                :stroke="pattern.fg"
-                                :stroke-width="pattern.strokeWidth"
+                                v-for="(shape, shapeIndex) in pattern.shapes"
+                                :key="shapeIndex"
+                                :d="shape.d"
+                                :fill="
+                                    shape.fill
+                                        ? shape.fill === 'fg'
+                                            ? pattern.fg
+                                            : pattern.bg
+                                        : 'none'
+                                "
+                                :stroke="
+                                    shape.stroke
+                                        ? shape.stroke === 'fg'
+                                            ? pattern.fg
+                                            : pattern.bg
+                                        : undefined
+                                "
+                                :stroke-width="shape.stroke ? shape.strokeWidth : undefined"
+                                stroke-linecap="square"
                             />
                         </pattern>
                         <clipPath
@@ -653,11 +1010,24 @@ defineExpose({
                                 v-if="node.path"
                                 :d="node.path"
                                 :fill="node.fillImage ? 'none' : node.fillPaint"
-                                :stroke="node.stroke?.color"
-                                :stroke-width="node.stroke?.width"
-                                :stroke-dasharray="node.stroke?.dasharray"
+                                :stroke="node.pathStroke?.color"
+                                :stroke-width="node.pathStroke?.width"
+                                :stroke-dasharray="node.pathStroke?.dasharray"
+                                :style="node.shadowStyle"
                                 stroke-linejoin="round"
                                 stroke-linecap="round"
+                            />
+                            <line
+                                v-for="(line, lineIndex) in node.borderLines"
+                                :key="lineIndex"
+                                :x1="line.x1"
+                                :y1="line.y1"
+                                :x2="line.x2"
+                                :y2="line.y2"
+                                :stroke="line.stroke.color"
+                                :stroke-width="line.stroke.width"
+                                :stroke-dasharray="line.stroke.dasharray"
+                                stroke-linecap="butt"
                             />
                         </template>
 
@@ -715,6 +1085,7 @@ defineExpose({
                             y="0"
                             :width="node.w"
                             :height="node.h"
+                            :transform="node.textTransform"
                         >
                             <div
                                 xmlns="http://www.w3.org/1999/xhtml"
@@ -789,7 +1160,7 @@ defineExpose({
     flex-direction: column;
     overflow: hidden;
     overflow-wrap: break-word;
-    line-height: 1.15;
+    line-height: 1.2;
     color: #000000;
     font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
 }
