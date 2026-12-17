@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- QuickLook 应用图标 · 方案 A 优化版 · Fluent 2（Windows 11） -->
+  <defs>
+    <!-- 底板：Fluent 品牌蓝阶梯 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#46ABF4"/>
+      <stop offset="0.48" stop-color="#0F7FDB"/>
+      <stop offset="1" stop-color="#005BA8"/>
+    </linearGradient>
+    <!-- 顶部环境高光 -->
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 底部收敛压暗 -->
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.58" stop-color="#00264F" stop-opacity="0"/>
+      <stop offset="1" stop-color="#00264F" stop-opacity="0.3"/>
+    </linearGradient>
+    <!-- 内贴边高光（不越出底板轮廓） -->
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    </linearGradient>
+    <!-- 键帽底边：有明暗过渡的厚度 -->
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0063B0"/>
+      <stop offset="1" stop-color="#003A6C"/>
+    </linearGradient>
+    <!-- 键帽面 -->
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E6F1FB"/>
+    </linearGradient>
+    <!-- 眼睛外轮廓 -->
+    <linearGradient id="eye" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1274CB"/>
+      <stop offset="1" stop-color="#004C96"/>
+    </linearGradient>
+    <!-- 虹膜：径向提亮，左上受光 -->
+    <radialGradient id="iris" cx="0.4" cy="0.34" r="0.72">
+      <stop offset="0" stop-color="#B4E8FF"/>
+      <stop offset="0.45" stop-color="#55C2F7"/>
+      <stop offset="1" stop-color="#0A78D2"/>
+    </radialGradient>
+    <clipPath id="tile">
+      <rect x="64" y="64" width="896" height="896" rx="208"/>
+    </clipPath>
+  </defs>
+
+  <!-- 底板 -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <ellipse cx="512" cy="175" rx="500" ry="330" fill="url(#glow)"/>
+    <rect x="64" y="64" width="896" height="896" fill="url(#shade)"/>
+    <rect x="67" y="67" width="890" height="890" rx="205" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  </g>
+
+  <!-- 键帽：底边厚度 + 顶面（整体放大并居中，600×384） -->
+  <rect x="212" y="320" width="600" height="384" rx="96" fill="url(#base)"/>
+  <rect x="212" y="288" width="600" height="384" rx="96" fill="url(#key)"/>
+  <rect x="214" y="290" width="596" height="380" rx="94" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="4"/>
+
+  <!-- 眼睛（占键帽宽 67%，放大后小尺寸更清楚） -->
+  <path d="M312 480 Q512 260 712 480 Q512 700 312 480 Z" fill="url(#eye)"/>
+  <circle cx="512" cy="480" r="90" fill="url(#iris)"/>
+  <circle cx="512" cy="480" r="46" fill="#042B52"/>
+  <circle cx="488" cy="452" r="18" fill="#FFFFFF" opacity="0.95"/>
+
+  <!-- 空格键图例：低对比短横条，强化「键帽」语义 -->
+  <rect x="452" y="612" width="120" height="18" rx="9" fill="#0F6CBD" opacity="0.3"/>
+</svg>
