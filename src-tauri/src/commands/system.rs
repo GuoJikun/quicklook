@@ -3,6 +3,7 @@ use crate::helper::{mica, win};
 use crate::i18n::{self, Locale};
 use log::LevelFilter;
 use quicklook_docs::pdf as pdf_helper;
+use quicklook_docs::pptx as pptx_helper;
 use quicklook_image::clear_image_cache;
 use quicklook_video::clear_ffmpeg_cache;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -161,6 +162,7 @@ pub async fn clear_cache() -> Result<u32, QuickLookError> {
         total += clear_ffmpeg_cache()?;
         total += clear_image_cache()?;
         total += pdf_helper::clear_pdf_cache()?;
+        total += pptx_helper::clear_pptx_cache()?;
         log::info!("缓存清理完成，共删除 {} 个目录/文件", total);
         Ok(total)
     })

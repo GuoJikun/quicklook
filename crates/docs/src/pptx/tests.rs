@@ -1,0 +1,440 @@
+use std::io::{Cursor, Write};
+
+use super::*;
+use zip::write::SimpleFileOptions;
+
+const NS_P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const NS_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const REL_BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+fn theme_xml() -> String {
+    format!(
+        r#"<a:theme xmlns:a="{NS_A}" name="Test">
+  <a:themeElements>
+    <a:clrScheme name="Test">
+      <a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>
+      <a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>
+      <a:dk2><a:srgbClr val="44546A"/></a:dk2>
+      <a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>
+      <a:accent1><a:srgbClr val="4472C4"/></a:accent1>
+      <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+      <a:accent3><a:srgbClr val="A5A5A5"/></a:accent3>
+      <a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+      <a:accent5><a:srgbClr val="5B9BD5"/></a:accent5>
+      <a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+      <a:hlink><a:srgbClr val="0563C1"/></a:hlink>
+      <a:folHlink><a:srgbClr val="954F72"/></a:folHlink>
+    </a:clrScheme>
+    <a:fontScheme name="Test">
+      <a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface=""/></a:majorFont>
+      <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/></a:minorFont>
+    </a:fontScheme>
+    <a:fmtScheme name="Test">
+      <a:fillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:fillStyleLst>
+      <a:lnStyleLst>
+        <a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+      </a:lnStyleLst>
+      <a:bgFillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:bgFillStyleLst>
+    </a:fmtScheme>
+  </a:themeElements>
+</a:theme>"#
+    )
+}
+
+fn presentation_xml() -> String {
+    format!(
+        r#"<p:presentation xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+  <p:sldSz cx="9144000" cy="6858000"/>
+  <p:defaultTextStyle>
+    <a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr>
+  </p:defaultTextStyle>
+</p:presentation>"#
+    )
+}
+
+fn presentation_rels() -> String {
+    format!(
+        r#"<Relationships xmlns="{NS_REL}">
+  <Relationship Id="rId1" Type="{REL_BASE}/slide" Target="slides/slide1.xml"/>
+  <Relationship Id="rId2" Type="{REL_BASE}/theme" Target="theme/theme1.xml"/>
+</Relationships>"#
+    )
+}
+
+fn root_rels() -> String {
+    format!(
+        r#"<Relationships xmlns="{NS_REL}">
+  <Relationship Id="rId1" Type="{REL_BASE}/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>"#
+    )
+}
+
+fn slide_xml() -> String {
+    format!(
+        r#"<p:sld xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+  <p:cSld>
+    <p:bg><p:bgPr><a:solidFill><a:srgbClr val="EEF2F7"/></a:solidFill></p:bgPr></p:bg>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p><a:r><a:rPr lang="zh-CN" sz="3200" b="1"/><a:t>测试标题</a:t></a:r></a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Oval"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="100000" y="200000"/><a:ext cx="300000" cy="150000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+        </p:spPr>
+        <p:style>
+          <a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef>
+          <a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef>
+          <a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef>
+          <a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef>
+        </p:style>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p><a:r><a:rPr lang="en-US"/><a:t>Hello</a:t></a:r></a:p>
+        </p:txBody>
+      </p:sp>
+      <p:grpSp>
+        <p:nvGrpSpPr><p:cNvPr id="4" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr>
+          <a:xfrm>
+            <a:off x="1000000" y="1000000"/><a:ext cx="400" cy="400"/>
+            <a:chOff x="0" y="0"/><a:chExt cx="200" cy="200"/>
+          </a:xfrm>
+        </p:grpSpPr>
+        <p:sp>
+          <p:nvSpPr><p:cNvPr id="5" name="Child"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr>
+            <a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+            <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+            <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>
+          </p:spPr>
+        </p:sp>
+      </p:grpSp>
+      <p:pic>
+        <p:nvPicPr><p:cNvPr id="6" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill>
+          <a:blip r:embed="rId2"/>
+          <a:srcRect l="10000" t="0" r="0" b="0"/>
+          <a:stretch><a:fillRect/></a:stretch>
+        </p:blipFill>
+        <p:spPr>
+          <a:xfrm><a:off x="2000000" y="1000000"/><a:ext cx="500000" cy="250000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+      </p:pic>
+    </p:spTree>
+  </p:cSld>
+</p:sld>"#
+    )
+}
+
+fn slide_rels() -> String {
+    format!(
+        r#"<Relationships xmlns="{NS_REL}">
+  <Relationship Id="rId1" Type="{REL_BASE}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId2" Type="{REL_BASE}/image" Target="../media/image1.png"/>
+  <Relationship Id="rId3" Type="{REL_BASE}/notesSlide" Target="../notesSlides/notesSlide1.xml"/>
+</Relationships>"#
+    )
+}
+
+fn layout_xml() -> String {
+    format!(
+        r#"<p:sldLayout xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="500000" y="300000"/><a:ext cx="6000000" cy="800000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="99" name="LayoutDecor"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>
+        </p:spPr>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:sldLayout>"#
+    )
+}
+
+fn layout_rels() -> String {
+    format!(
+        r#"<Relationships xmlns="{NS_REL}">
+  <Relationship Id="rId1" Type="{REL_BASE}/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+</Relationships>"#
+    )
+}
+
+fn master_xml() -> String {
+    format!(
+        r#"<p:sldMaster xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="500000" y="1500000"/><a:ext cx="6000000" cy="3000000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr/></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:txStyles>
+    <p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4000"/></a:lvl1pPr></p:titleStyle>
+    <p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buChar char="&#8226;"/><a:defRPr sz="2000"/></a:lvl1pPr></p:bodyStyle>
+    <p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle>
+  </p:txStyles>
+</p:sldMaster>"#
+    )
+}
+
+fn master_rels() -> String {
+    format!(
+        r#"<Relationships xmlns="{NS_REL}">
+  <Relationship Id="rId1" Type="{REL_BASE}/theme" Target="../theme/theme1.xml"/>
+</Relationships>"#
+    )
+}
+
+fn notes_xml() -> String {
+    format!(
+        r#"<p:notes xmlns:a="{NS_A}" xmlns:r="{NS_R}" xmlns:p="{NS_P}">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>备注内容</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:notes>"#
+    )
+}
+
+fn build_fixture() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("_rels/.rels".to_string(), root_rels().into_bytes()),
+        (
+            "ppt/presentation.xml".to_string(),
+            presentation_xml().into_bytes(),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels".to_string(),
+            presentation_rels().into_bytes(),
+        ),
+        ("ppt/theme/theme1.xml".to_string(), theme_xml().into_bytes()),
+        (
+            "ppt/slides/slide1.xml".to_string(),
+            slide_xml().into_bytes(),
+        ),
+        (
+            "ppt/slides/_rels/slide1.xml.rels".to_string(),
+            slide_rels().into_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml".to_string(),
+            layout_xml().into_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(),
+            layout_rels().into_bytes(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml".to_string(),
+            master_xml().into_bytes(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(),
+            master_rels().into_bytes(),
+        ),
+        (
+            "ppt/notesSlides/notesSlide1.xml".to_string(),
+            notes_xml().into_bytes(),
+        ),
+        (
+            "ppt/media/image1.png".to_string(),
+            vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4],
+        ),
+    ];
+    for (name, bytes) in files {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn parses_minimal_pptx_with_inheritance_media_and_notes() {
+    let bytes = build_fixture();
+    let path = std::env::temp_dir().join(format!(
+        "quicklook-pptx-test-{}-{}.pptx",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, bytes).unwrap();
+    let path_str = path.to_string_lossy().to_string();
+
+    let deck = read_pptx(&path_str).unwrap();
+    assert_eq!(deck.width_emu, 9_144_000.0);
+    assert_eq!(deck.height_emu, 6_858_000.0);
+    assert_eq!(deck.slides.len(), 1);
+    let slide = &deck.slides[0];
+    assert_eq!(slide.index, 0);
+    assert!(matches!(
+        slide.background,
+        Some(PptxFill::Solid { ref color }) if color == "#EEF2F7"
+    ));
+
+    let layout_decor = slide
+        .nodes
+        .iter()
+        .find(|n| n.id == "l-99")
+        .expect("layout non-placeholder shape should be rendered");
+    assert_eq!(layout_decor.w, 100.0);
+    assert!(matches!(
+        layout_decor.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#00FF00"
+    ));
+
+    let title = slide.nodes.iter().find(|n| n.id == "2").unwrap();
+    assert_eq!(
+        (title.x, title.y, title.w, title.h),
+        (500_000.0, 300_000.0, 6_000_000.0, 800_000.0)
+    );
+    assert_eq!(title.preset.as_deref(), Some("rect"));
+    let title_text = title.text.as_ref().unwrap();
+    assert_eq!(title_text.paragraphs.len(), 1);
+    assert_eq!(title_text.paragraphs[0].align, PptxAlign::Center);
+    let title_run = &title_text.paragraphs[0].runs[0];
+    assert_eq!(title_run.text, "测试标题");
+    assert_eq!(title_run.size_pt, 32.0);
+    assert!(title_run.bold);
+    assert_eq!(title_run.font_family.as_deref(), Some("Calibri"));
+
+    let oval = slide.nodes.iter().find(|n| n.id == "3").unwrap();
+    assert_eq!(oval.node_type, PptxNodeType::Shape);
+    assert_eq!(oval.preset.as_deref(), Some("ellipse"));
+    assert!(oval.path.as_deref().unwrap().starts_with('M'));
+    assert!(matches!(
+        oval.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#4472C4"
+    ));
+    let oval_stroke = oval.stroke.as_ref().expect("lnRef should produce stroke");
+    assert_eq!(oval_stroke.color, "#4472C4");
+    assert_eq!(oval_stroke.width_emu, 12_700.0);
+    let oval_text = oval.text.as_ref().unwrap();
+    assert_eq!(oval_text.paragraphs[0].runs[0].text, "Hello");
+    assert_eq!(oval_text.paragraphs[0].runs[0].size_pt, 18.0);
+
+    let child = slide.nodes.iter().find(|n| n.id == "5").unwrap();
+    assert_eq!(
+        (child.x, child.y, child.w, child.h),
+        (1_000_000.0, 1_000_000.0, 200.0, 200.0)
+    );
+    assert_eq!(
+        child.path.as_deref(),
+        Some("M 0 0 L 200 0 L 200 200 L 0 200 Z")
+    );
+    assert!(matches!(
+        child.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#FF0000"
+    ));
+
+    let pic = slide.nodes.iter().find(|n| n.id == "6").unwrap();
+    assert_eq!(pic.node_type, PptxNodeType::Picture);
+    assert_eq!(pic.source_part.as_deref(), Some("ppt/media/image1.png"));
+    let src = pic.src.as_ref().expect("picture media should be extracted");
+    assert!(
+        std::path::Path::new(src).is_file(),
+        "missing extracted media: {src}"
+    );
+    let crop = pic.crop.unwrap();
+    assert!((crop.l - 0.1).abs() < 1e-9);
+    assert_eq!((crop.t, crop.r, crop.b), (0.0, 0.0, 0.0));
+
+    assert_eq!(slide.notes.as_deref(), Some("备注内容"));
+
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}
+
+#[test]
+fn rejects_non_zip_and_old_ppt() {
+    let dir = std::env::temp_dir();
+    let base = format!(
+        "quicklook-pptx-invalid-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let txt = dir.join(format!("{base}.txt"));
+    std::fs::write(&txt, b"not a zip").unwrap();
+    let err = read_pptx(&txt.to_string_lossy()).unwrap_err();
+    assert!(matches!(err, QuickLookError::PptxParse(_)));
+    let _ = std::fs::remove_file(&txt);
+
+    let ole = dir.join(format!("{base}.ppt"));
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let needle: Vec<u8> = "PowerPoint Document"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    bytes.extend_from_slice(&needle);
+    std::fs::write(&ole, bytes).unwrap();
+    let err = read_pptx(&ole.to_string_lossy()).unwrap_err();
+    assert!(matches!(err, QuickLookError::PptxParse(_)));
+    let _ = std::fs::remove_file(&ole);
+
+    let enc = dir.join(format!("{base}-enc.pptx"));
+    let mut bytes = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    let needle: Vec<u8> = "EncryptedPackage"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    bytes.extend_from_slice(&needle);
+    std::fs::write(&enc, bytes).unwrap();
+    let err = read_pptx(&enc.to_string_lossy()).unwrap_err();
+    assert!(matches!(err, QuickLookError::PptxEncrypted));
+    let _ = std::fs::remove_file(&enc);
+}

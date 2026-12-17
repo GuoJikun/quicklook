@@ -1,0 +1,334 @@
+//! OPC/ZIP 只读包访问：部件读取与安全限制、关系解析、媒体提取缓存。
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
+
+use quicklook_cache::{CacheDir, file_key};
+use quicklook_error::{QuickLookError, Result};
+use zip::ZipArchive;
+
+use super::PptxLimits;
+use super::xml::parse_doc;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Relationship {
+    pub id: String,
+    pub rel_type: String,
+    pub target: String,
+    pub external: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Relationships {
+    items: Vec<Relationship>,
+}
+
+impl Relationships {
+    pub fn get(&self, id: &str) -> Option<&Relationship> {
+        self.items.iter().find(|r| r.id == id)
+    }
+
+    pub fn find_by_type_suffix(&self, suffix: &str) -> Option<&Relationship> {
+        self.items
+            .iter()
+            .find(|r| !r.external && r.rel_type.ends_with(suffix))
+    }
+}
+
+fn parse_relationships(text: &str, part: &str) -> Relationships {
+    let mut rels = Relationships::default();
+    let Ok(doc) = parse_doc(text, part) else {
+        return rels;
+    };
+    for node in doc
+        .root_element()
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Relationship")
+    {
+        let (Some(id), Some(rel_type), Some(target)) = (
+            node.attribute("Id"),
+            node.attribute("Type"),
+            node.attribute("Target"),
+        ) else {
+            continue;
+        };
+        let external = node
+            .attribute("TargetMode")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("External"));
+        rels.items.push(Relationship {
+            id: id.to_string(),
+            rel_type: rel_type.to_string(),
+            target: target.to_string(),
+            external,
+        });
+    }
+    rels
+}
+
+/// `ppt/slides/slide1.xml` → `ppt/slides/_rels/slide1.xml.rels`；根部件 → `_rels/.rels`。
+fn rels_part_for(part: &str) -> String {
+    let part = part.trim_start_matches('/');
+    if part.is_empty() {
+        return "_rels/.rels".to_string();
+    }
+    match part.rfind('/') {
+        Some(idx) => format!("{}/_rels/{}.rels", &part[..idx], &part[idx + 1..]),
+        None => format!("_rels/{part}.rels"),
+    }
+}
+
+/// 按 OPC 规则把关系 Target 解析为包内部件路径；拒绝越界 `..` 与外部 URL。
+pub(crate) fn resolve_target(base_part: &str, target: &str) -> Option<String> {
+    let raw = target.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    if raw.contains("://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("file:")
+        || lower.starts_with("data:")
+    {
+        return None;
+    }
+    let normalized = raw.replace('\\', "/");
+    let absolute = normalized.starts_with('/');
+    let mut segments: Vec<&str> = Vec::new();
+    if !absolute {
+        let base = base_part.trim_start_matches('/');
+        if let Some((dir, _)) = base.rsplit_once('/') {
+            segments.extend(dir.split('/').filter(|s| !s.is_empty()));
+        }
+    }
+    for seg in normalized.trim_start_matches('/').split('/') {
+        match seg {
+            "" | "." => {},
+            ".." => {
+                segments.pop()?;
+            },
+            other => segments.push(other),
+        }
+    }
+    if segments.is_empty() {
+        return None;
+    }
+    Some(segments.join("/"))
+}
+
+/// 非 ZIP 且为 OLE 复合文档时给出更准确的分类（加密 PPTX / 旧版 .ppt）。
+fn classify_ole(path: &str) -> QuickLookError {
+    let mut buf = Vec::new();
+    if let Ok(file) = File::open(path) {
+        let _ = file.take(1024 * 1024).read_to_end(&mut buf);
+    }
+    let contains_utf16 = |needle: &str| {
+        let encoded: Vec<u8> = needle
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect();
+        !encoded.is_empty() && buf.windows(encoded.len()).any(|w| w == encoded.as_slice())
+    };
+    if contains_utf16("EncryptedPackage") || contains_utf16("EncryptionInfo") {
+        return QuickLookError::PptxEncrypted;
+    }
+    if contains_utf16("PowerPoint Document") {
+        return QuickLookError::PptxParse(
+            "检测到旧版 PPT（二进制）文件，当前读取模块仅支持 PPTX".to_string(),
+        );
+    }
+    QuickLookError::PptxParse(
+        "文件为 OLE 复合文档（可能为加密演示文稿或旧版 .ppt），暂不支持预览".to_string(),
+    )
+}
+
+pub(crate) struct Package {
+    archive: ZipArchive<File>,
+    part_index: HashMap<String, String>,
+    rels_cache: HashMap<String, Relationships>,
+    cache_dir: PathBuf,
+    total_read: u64,
+    limits: PptxLimits,
+    extracted: HashMap<String, String>,
+    asset_counter: u32,
+}
+
+impl Package {
+    pub fn open(path: &str, limits: PptxLimits) -> Result<Self> {
+        let mut head = [0u8; 8];
+        {
+            let mut probe = File::open(path)
+                .map_err(|e| QuickLookError::Io(format!("打开演示文稿失败 ({path}): {e}")))?;
+            let _ = probe.read(&mut head);
+        }
+        if head == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] {
+            return Err(classify_ole(path));
+        }
+
+        let file = File::open(path)
+            .map_err(|e| QuickLookError::Io(format!("打开演示文稿失败 ({path}): {e}")))?;
+        let archive = ZipArchive::new(file)
+            .map_err(|e| QuickLookError::PptxParse(format!("不是有效的 PPTX 压缩包: {e}")))?;
+        if archive.len() > limits.max_entries {
+            return Err(QuickLookError::PptxTooLarge);
+        }
+        let mut part_index = HashMap::with_capacity(archive.len());
+        for name in archive.file_names() {
+            part_index.insert(name.to_lowercase(), name.to_string());
+        }
+        let cache_dir =
+            CacheDir::new("quicklook_pptx").file_path(format!("{:016x}", file_key(path)));
+        Ok(Self {
+            archive,
+            part_index,
+            rels_cache: HashMap::new(),
+            cache_dir,
+            total_read: 0,
+            limits,
+            extracted: HashMap::new(),
+            asset_counter: 0,
+        })
+    }
+
+    pub fn read_part(&mut self, part: &str) -> Result<Option<Vec<u8>>> {
+        let key = part.trim_start_matches('/').to_lowercase();
+        let Some(actual) = self.part_index.get(&key).cloned() else {
+            return Ok(None);
+        };
+        let mut entry = self
+            .archive
+            .by_name(&actual)
+            .map_err(|e| QuickLookError::PptxParse(format!("读取部件失败 ({part}): {e}")))?;
+        if entry.size() > self.limits.max_entry_bytes {
+            return Err(QuickLookError::PptxTooLarge);
+        }
+        let cap = self.limits.max_entry_bytes;
+        let mut buf = Vec::new();
+        (&mut entry)
+            .take(cap.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| QuickLookError::PptxParse(format!("解压部件失败 ({part}): {e}")))?;
+        if buf.len() as u64 > cap {
+            return Err(QuickLookError::PptxTooLarge);
+        }
+        self.total_read = self.total_read.saturating_add(buf.len() as u64);
+        if self.total_read > self.limits.max_total_uncompressed {
+            return Err(QuickLookError::PptxTooLarge);
+        }
+        Ok(Some(buf))
+    }
+
+    pub fn read_text(&mut self, part: &str) -> Result<Option<String>> {
+        let Some(bytes) = self.read_part(part)? else {
+            return Ok(None);
+        };
+        if bytes.len() as u64 > self.limits.max_xml_bytes {
+            return Err(QuickLookError::PptxTooLarge);
+        }
+        let text = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+            String::from_utf8(rest.to_vec())
+        } else {
+            String::from_utf8(bytes)
+        }
+        .map_err(|e| QuickLookError::PptxParse(format!("部件编码无效 ({part}): {e}")))?;
+        Ok(Some(text))
+    }
+
+    pub fn rels(&mut self, part: &str) -> Relationships {
+        let rels_part = rels_part_for(part);
+        if let Some(cached) = self.rels_cache.get(&rels_part) {
+            return cached.clone();
+        }
+        let rels = match self.read_text(&rels_part) {
+            Ok(Some(text)) => parse_relationships(&text, &rels_part),
+            Ok(None) => Relationships::default(),
+            Err(e) => {
+                log::warn!("[pptx] 读取关系失败 ({rels_part}): {e}");
+                Relationships::default()
+            },
+        };
+        self.rels_cache.insert(rels_part, rels.clone());
+        rels
+    }
+
+    pub fn resolve_rel(&self, base_part: &str, rel: &Relationship) -> Option<String> {
+        if rel.external {
+            return None;
+        }
+        resolve_target(base_part, &rel.target)
+    }
+
+    /// 提取媒体部件到 `%TEMP%/quicklook_pptx/<file_key>/`，返回缓存绝对路径。
+    pub fn extract_media(&mut self, part: &str) -> Result<String> {
+        let key = part.trim_start_matches('/').to_string();
+        if let Some(path) = self.extracted.get(&key) {
+            return Ok(path.clone());
+        }
+        let Some(bytes) = self.read_part(&key)? else {
+            return Err(QuickLookError::PptxParse(format!("缺少媒体部件: {key}")));
+        };
+        let raw_name = key.rsplit('/').next().unwrap_or("asset");
+        let mut safe: String = raw_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .collect();
+        if safe.is_empty() || safe == "." || safe == ".." {
+            self.asset_counter = self.asset_counter.wrapping_add(1);
+            safe = format!("asset_{}.bin", self.asset_counter);
+        }
+        std::fs::create_dir_all(&self.cache_dir)
+            .map_err(|e| QuickLookError::Io(format!("创建演示文稿缓存目录失败: {e}")))?;
+        let path = self.cache_dir.join(&safe);
+        if !path.starts_with(&self.cache_dir) {
+            return Err(QuickLookError::PptxParse("媒体路径越界".to_string()));
+        }
+        let tmp = self
+            .cache_dir
+            .join(format!(".tmp-{}-{safe}", self.asset_counter));
+        std::fs::write(&tmp, &bytes)
+            .map_err(|e| QuickLookError::Io(format!("写入媒体缓存失败: {e}")))?;
+        std::fs::rename(&tmp, &path)
+            .map_err(|e| QuickLookError::Io(format!("保存媒体缓存失败: {e}")))?;
+        let out = path.to_string_lossy().to_string();
+        self.extracted.insert(key, out.clone());
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_relative_and_parent_targets() {
+        assert_eq!(
+            resolve_target("ppt/slides/slide1.xml", "../slideLayouts/slideLayout1.xml").as_deref(),
+            Some("ppt/slideLayouts/slideLayout1.xml")
+        );
+        assert_eq!(
+            resolve_target("ppt/presentation.xml", "slides/slide1.xml").as_deref(),
+            Some("ppt/slides/slide1.xml")
+        );
+        assert_eq!(
+            resolve_target("ppt/slides/slide1.xml", "/ppt/media/image1.png").as_deref(),
+            Some("ppt/media/image1.png")
+        );
+    }
+
+    #[test]
+    fn rejects_escaping_and_external_targets() {
+        assert!(resolve_target("ppt/slides/slide1.xml", "../../../etc/passwd").is_none());
+        assert!(resolve_target("ppt/slides/slide1.xml", "https://example.com/a.png").is_none());
+        assert!(resolve_target("ppt/slides/slide1.xml", "").is_none());
+    }
+
+    #[test]
+    fn rels_path_layout() {
+        assert_eq!(
+            rels_part_for("ppt/slides/slide1.xml"),
+            "ppt/slides/_rels/slide1.xml.rels"
+        );
+        assert_eq!(rels_part_for(""), "_rels/.rels");
+    }
+}

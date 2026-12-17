@@ -31,6 +31,7 @@ fn maps_builtin_extensions_to_file_types() {
         ("m.docx", "Doc"),
         ("n.pdf", "Doc"),
         ("o.csv", "Doc"),
+        ("p.pptx", "Doc"),
     ];
 
     for (name, expected) in cases {

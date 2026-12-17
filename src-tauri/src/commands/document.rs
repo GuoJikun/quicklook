@@ -9,6 +9,7 @@ pub async fn document(path: String, mode: String) -> Result<docs::Docs, QuickLoo
         "csv" => docs::Docs::csv(&path),
         "xlsx" | "xls" | "xlsm" | "xlsb" | "xla" | "xlam" | "ods" => docs::Docs::excel(&path),
         "docx" => docs::Docs::docx(&path),
+        "pptx" => docs::Docs::pptx(&path),
         _ => Err(QuickLookError::UnsupportedDocumentFormat(mode)),
     })
     .await

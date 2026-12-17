@@ -1,0 +1,163 @@
+/* ==== PPTX 预览的命令栏页码胶囊与幻灯片列表抽屉 ====
+   与 pdf-doc.scss 保持同一套视觉规格，但使用独立的 pptx- 前缀避免样式串扰。 */
+
+.pptx-tb-page {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    height: var(--control-sm);
+    padding: 0 4px;
+    border-radius: var(--radius-sm);
+    background: var(--color-chip-bg);
+    border: 1px solid transparent;
+    transition: border-color var(--transition-fast);
+}
+
+.pptx-tb-page:focus-within {
+    border-color: var(--color-brand-fg);
+}
+
+.pptx-tb-page-input {
+    width: 34px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--color-text-primary);
+    font-family: inherit;
+    font-size: var(--font-xs);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.pptx-tb-total {
+    margin-left: -2px;
+    margin-right: 2px;
+    font-size: var(--font-xs);
+}
+
+.pptx-layout {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.pptx-canvas {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+}
+
+.pptx-toc {
+    position: relative;
+    flex: none;
+    width: 220px;
+    height: 100%;
+    padding: 6px 8px 16px 10px;
+    box-sizing: border-box;
+    background: color-mix(in srgb, var(--color-bg) 94%, transparent);
+    backdrop-filter: blur(14px);
+    border-right: 1px solid var(--color-divider);
+    box-shadow: 8px 0 18px -10px rgba(0, 0, 0, 0.22);
+}
+
+.pptx-toc-empty {
+    margin: 8px 0 0;
+    padding: 0 8px;
+    font-size: var(--font-xs);
+    color: var(--color-text-tertiary);
+}
+
+.pptx-toc-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    margin-bottom: 1px;
+    border-radius: var(--radius-sm);
+    border-left: 2px solid transparent;
+    font-size: var(--font-xs);
+    line-height: var(--line-xs);
+    color: var(--color-text-secondary);
+    text-decoration: none;
+    transition:
+        background-color var(--transition-fast),
+        color var(--transition-fast);
+}
+
+.pptx-toc-item:hover {
+    background: var(--elevation-hover);
+    color: var(--color-text-primary);
+}
+
+.pptx-toc-item.is-active {
+    color: var(--color-text-primary);
+    background: var(--color-selected-bg);
+    border-left-color: var(--color-brand-fg);
+    font-weight: 600;
+}
+
+.pptx-toc-num {
+    flex: none;
+    min-width: 18px;
+    color: var(--color-text-tertiary);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.pptx-toc-item.is-active .pptx-toc-num {
+    color: var(--color-text-secondary);
+}
+
+.pptx-toc-text {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* ---------- 统一错态 ---------- */
+.pptx-state {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-5);
+    text-align: center;
+}
+
+.pptx-state-title {
+    font-size: var(--font-lg);
+    font-weight: 600;
+    color: var(--color-danger-fg);
+}
+
+.pptx-state-detail {
+    max-width: 460px;
+    font-size: var(--font-sm);
+    color: var(--color-text-secondary);
+    word-break: break-word;
+}
+
+.pptx-state-btn {
+    margin-top: var(--space-2);
+    height: var(--control-md);
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    font-family: inherit;
+    font-size: var(--font-sm);
+    cursor: pointer;
+}
+
+.pptx-state-btn:hover {
+    background: var(--btn-primary-hover-bg);
+}

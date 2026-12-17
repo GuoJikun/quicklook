@@ -23,10 +23,14 @@ quicklook-error = { workspace = true }
 # PDF rendering
 pdfium-render = "0.9"
 image = { workspace = true, features = ["webp"] }
+# PPTX read-only parsing
+zip = "8.6.0"
+roxmltree = "0.21"
 
 [features]
-default = ["excel", "csv", "docx", "pdf"]
+default = ["excel", "csv", "docx", "pdf", "pptx"]
 excel = []
 csv = []
 docx = []
 pdf = []
+pptx = []
