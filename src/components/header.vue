@@ -8,94 +8,94 @@ import {
     PinOff16Regular,
     WeatherSunny16Regular,
     WeatherMoon16Regular,
-} from '@vicons/fluent'
-import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
-import { getCurrentWindow } from '@tauri-apps/api/window'
-import { openPath } from '@tauri-apps/plugin-opener'
-import { invoke } from '@tauri-apps/api/core'
-import type { FileInfo } from '@/utils/typescript'
-import { formatBytes } from '@/utils'
-import { useTheme } from '@/hooks/theme'
-import { useWindow } from '@/hooks/use-window'
+} from "@vicons/fluent";
+import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { invoke } from "@tauri-apps/api/core";
+import type { FileInfo } from "@/utils/typescript";
+import { formatBytes } from "@/utils";
+import { useTheme } from "@/hooks/theme";
+import { useWindow } from "@/hooks/use-window";
 
-const { t } = useI18n()
-const { isDark, toggle } = useTheme()
-const { handleClose } = useWindow()
+const { t } = useI18n();
+const { isDark, toggle } = useTheme();
+const { handleClose } = useWindow();
 
 interface LayoutHeaderProps {
-    title?: string
-    file?: FileInfo
+    title?: string;
+    file?: FileInfo;
 }
 const props = withDefaults(defineProps<LayoutHeaderProps>(), {
-    title: '',
-})
+    title: "",
+});
 
 /** 标题行右侧的元信息胶囊：格式与体积，取代原状态栏 */
 const pills = computed(() => {
-    const list: Array<string> = []
-    if (props.file?.extension) list.push(props.file.extension)
+    const list: Array<string> = [];
+    if (props.file?.extension) list.push(props.file.extension);
     // 路由 query 里的 size 是字符串，formatBytes 只接受数字，否则会显示「—」
-    const size = Number(props.file?.size)
-    if (Number.isFinite(size) && size > 0) list.push(formatBytes(size))
-    return list
-})
+    const size = Number(props.file?.size);
+    if (Number.isFinite(size) && size > 0) list.push(formatBytes(size));
+    return list;
+});
 
 const handleMax = () => {
-    const curWindow = getCurrentWindow()
-    curWindow.toggleMaximize()
-}
+    const curWindow = getCurrentWindow();
+    curWindow.toggleMaximize();
+};
 
 const openByDefault = async () => {
-    const path = props.file?.path
-    if (!path) return
+    const path = props.file?.path;
+    if (!path) return;
     try {
-        await openPath(path)
+        await openPath(path);
     } catch (error) {
         // openPath 返回 Promise<void>，没有可读的失败返回值，失败只表现为 reject
-        ElMessage.error(t('preview.openFailed', { error: String(error) }))
+        ElMessage.error(t("preview.openFailed", { error: String(error) }));
     }
-}
+};
 
 const openWith = async () => {
-    const path = props.file?.path
+    const path = props.file?.path;
     if (path) {
-        await invoke('show_open_with_dialog', { path })
+        await invoke("show_open_with_dialog", { path });
     }
-}
+};
 
-const pined = ref<boolean>(false)
+const pined = ref<boolean>(false);
 const pin = async () => {
-    const curWindow = getCurrentWindow()
-    pined.value = !pined.value
-    await curWindow.setAlwaysOnTop(pined.value)
-}
+    const curWindow = getCurrentWindow();
+    pined.value = !pined.value;
+    await curWindow.setAlwaysOnTop(pined.value);
+};
 
-const defaultProgramName = ref<string>('')
+const defaultProgramName = ref<string>("");
 const openWithDefaultLabel = computed(() =>
     defaultProgramName.value
-        ? t('header.openWithApp', { name: defaultProgramName.value })
-        : t('header.openWithDefault'),
-)
+        ? t("header.openWithApp", { name: defaultProgramName.value })
+        : t("header.openWithDefault"),
+);
 watch(
     () => props.file,
-    async val => {
-        const path = val?.path
+    async (val) => {
+        const path = val?.path;
         if (path) {
-            const name = (await invoke('get_default_program_name', { path: path })) as string
-            defaultProgramName.value = name || ''
+            const name = (await invoke("get_default_program_name", { path: path })) as string;
+            defaultProgramName.value = name || "";
         } else {
-            defaultProgramName.value = ''
+            defaultProgramName.value = "";
         }
     },
-)
+);
 </script>
 
 <template>
     <div class="layout-header" data-tauri-drag-region>
         <div class="layout-header-main no-selected" data-tauri-drag-region>
             <h1 class="layout-header-title" data-tauri-drag-region>
-                {{ props?.file?.name || props.title || t('header.defaultTitle') }}
+                {{ props?.file?.name || props.title || t("header.defaultTitle") }}
             </h1>
             <div v-if="pills.length" class="layout-header-pills">
                 <span class="pv-pill">{{ pills[0] }}</span>
@@ -110,7 +110,9 @@ watch(
                 :aria-label="isDark ? t('header.toLight') : t('header.toDark')"
                 @click="toggle"
             >
-                <el-icon><WeatherMoon16Regular v-if="isDark" /><WeatherSunny16Regular v-else /></el-icon>
+                <el-icon
+                    ><WeatherMoon16Regular v-if="isDark" /><WeatherSunny16Regular v-else
+                /></el-icon>
             </button>
             <button
                 type="button"
@@ -169,7 +171,7 @@ watch(
     align-items: center;
     gap: 10px;
     height: var(--layout-header-h);
-    padding: 0 6px 0 16px;
+    padding: 0 0 0 16px;
     background-color: transparent;
     color: var(--color-text-primary);
     flex: none;

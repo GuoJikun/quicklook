@@ -1,7 +1,7 @@
 :root {
     /* ==== 尺寸 (Sizes) ==== */
     /* 预览窗口三层结构：标题行 → 命令栏 → 内容（不再有状态栏） */
-    --layout-header-h: 44px;
+    --layout-header-h: 32px;
     --layout-toolbar-h: 44px;
 
     /* ==== 控件尺寸 (Controls) ==== */
