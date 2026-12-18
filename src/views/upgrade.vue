@@ -466,9 +466,9 @@ onUnmounted(() => {
    也不加「更新内容」标签：release body 自带这一级标题，外面再套一层是重复 */
 .uq-notes {
     /* 不撑满内容区：更新说明短时若留出一大片空区，会被误读成「列表没加载出来」。
-       长内容交给 .uq-main 整体滚动 —— 500px 高的窗口里嵌套滚动区只会让人滚错层。 */
-    flex: 0 1 auto;
-    min-height: 0;
+       长内容交给 .uq-main 整体滚动 —— 500px 高的窗口里嵌套滚动区只会让人滚错层。
+       注意必须是 flex: none（不能收缩）：一旦被压缩，正文会溢出并盖住下方的进度区。 */
+    flex: none;
     display: flex;
     flex-direction: column;
     padding-top: var(--space-3);
