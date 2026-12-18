@@ -85,7 +85,7 @@ const maxLabel = computed(() => (isMaximized.value ? t('header.restore') : t('he
 </template>
 
 <style lang="scss" scoped>
-/* 规格与预览窗口的 header.vue 对齐：44 高、透明底、32×32 命中区、4px 圆角。
+/* 规格与预览窗口的 header.vue 对齐：32 高、透明底、32×32 命中区、4px 圆角。
    两处不共用样式表是因为 header 还含文件信息与预览操作，混在一起反而更难读。 */
 .wtb {
     flex: none;

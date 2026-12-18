@@ -164,7 +164,7 @@ watch(
 </template>
 
 <style lang="scss" scoped>
-/* 标题行 44：透明底、无下边框。标题与胶囊直接浮在窗口底色上，
+/* 标题行 32：透明底、无下边框。标题与胶囊直接浮在窗口底色上，
    不再是一条白底横带（那是旧版被指为「不是 Fluent」的主要原因）。 */
 .layout-header {
     display: flex;

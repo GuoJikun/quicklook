@@ -803,7 +803,7 @@ onUnmounted(() => {
 </template>
 
 <style lang="scss" scoped>
-/* 设置窗口与预览、更新窗口一致：decorations(false) + 自绘 44px 标题栏。
+/* 设置窗口与预览、更新窗口一致：decorations(false) + 自绘 32px 标题栏。
    标题栏、左导航、内容区依次纵向排列，只有右侧内容区滚动。 */
 .st-window {
     --st-nav-w: 240px;

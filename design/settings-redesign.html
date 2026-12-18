@@ -214,10 +214,10 @@ html[data-theme='dark'] .seg button[aria-pressed='true'] { background: rgba(255,
     transition: background var(--t-med);
 }
 
-/* 标题行 44 —— 与预览、更新窗口同规格，透明底，明暗随 html.dark */
+/* 标题行 32 —— 与预览、更新窗口同规格，透明底，明暗随 html.dark */
 .hd {
-    flex: none; height: 44px; display: flex; align-items: center; gap: 10px;
-    padding: 0 6px 0 16px; background: transparent; user-select: none;
+    flex: none; height: 32px; display: flex; align-items: center; gap: 10px;
+    padding: 0 0 0 16px; background: transparent; user-select: none;
 }
 /* Fluent 2 的 TitleBar 标题是 Caption：12/16、常规字重、次要色。16px/600 会与内容区的一级标题抢视线 */
 .hd-title { font-size: var(--font-xs); font-weight: 400; line-height: var(--line-xs); color: var(--text-2); }
@@ -450,7 +450,7 @@ html[data-theme='dark'] .seg2 button[aria-pressed='true'] { background: rgba(255
 
         <div class="frame">
             <div class="win" id="win">
-                <!-- 标题行 44：三个窗口（预览 / 设置 / 更新）统一自绘，不再保留系统标题栏。
+                <!-- 标题行 32：三个窗口（预览 / 设置 / 更新）统一自绘，不再保留系统标题栏。
                      自绘的收益是明暗随 html.dark 自动切换，不需要再调 setTheme 对齐系统主题 -->
                 <div class="hd">
                     <span class="hd-title">设置</span>
