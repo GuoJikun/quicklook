@@ -112,6 +112,7 @@ interface RenderRun {
 
 interface RenderParagraph {
     style: Record<string, string>
+    bulletStyle?: Record<string, string>
     bullet?: string
     runs: RenderRun[]
     empty: boolean
@@ -555,6 +556,27 @@ const alignToCss = (align: PptxParagraph['align']): string => {
     }
 }
 
+const underlineDecoration = (raw?: string): { style: string; thickness?: string } => {
+    const value = (raw ?? '').trim().toLowerCase()
+    if (!value || value === 'sng') return { style: 'solid' }
+    if (value.startsWith('dbl')) return { style: 'double', thickness: '0.12em' }
+    if (value.startsWith('dotted')) {
+        return value.includes('heavy') ? { style: 'dotted', thickness: '0.14em' } : { style: 'dotted' }
+    }
+    if (value.startsWith('dotdash') || value.startsWith('dotdotdash')) {
+        return value.includes('heavy') ? { style: 'dashed', thickness: '0.14em' } : { style: 'dashed' }
+    }
+    if (value.startsWith('dash')) {
+        return value.includes('heavy') ? { style: 'dashed', thickness: '0.14em' } : { style: 'dashed' }
+    }
+    if (value.startsWith('wavy')) {
+        return value.includes('heavy') || value.includes('dbl')
+            ? { style: 'wavy', thickness: '0.14em' }
+            : { style: 'wavy' }
+    }
+    return { style: 'solid' }
+}
+
 const buildRunStyle = (run: PptxRun): Record<string, string> => {
     const style: Record<string, string> = {
         fontSize: `${ptToCssPx(run.size_pt || DEFAULT_FONT_SIZE)}px`,
@@ -567,6 +589,17 @@ const buildRunStyle = (run: PptxRun): Record<string, string> => {
     if (run.underline) decorations.push('underline')
     if (run.strike) decorations.push('line-through')
     if (decorations.length > 0) style.textDecoration = decorations.join(' ')
+    if (run.underline && run.underline_style) {
+        const deco = underlineDecoration(run.underline_style)
+        style.textDecorationStyle = deco.style
+        if (deco.thickness) style.textDecorationThickness = deco.thickness
+    }
+    if (typeof run.char_spacing_pt === 'number' && run.char_spacing_pt !== 0) {
+        style.letterSpacing = `${ptToCssPx(run.char_spacing_pt)}px`
+    }
+    if (run.caps === 'all') style.textTransform = 'uppercase'
+    else if (run.caps === 'small') style.textTransform = 'small-caps'
+    if (run.highlight) style.backgroundColor = run.highlight
     if (typeof run.baseline === 'number' && run.baseline !== 0) {
         style.verticalAlign = `${run.baseline}em`
     }
@@ -589,6 +622,15 @@ const buildText = (body: PptxTextBody, w: number, h: number): RenderText => {
         whiteSpace: body.wrap === false ? 'nowrap' : 'pre-wrap',
         fontSize: `${ptToCssPx(DEFAULT_FONT_SIZE)}px`,
     }
+    if (body.vertical === 'vert270') {
+        containerStyle.writingMode = 'sideways-lr'
+    } else if (body.vertical) {
+        containerStyle.writingMode = 'vertical-rl'
+    }
+    if (typeof body.rotation_deg === 'number' && body.rotation_deg !== 0) {
+        containerStyle.transform = `rotate(${body.rotation_deg}deg)`
+        containerStyle.transformOrigin = 'center center'
+    }
     const paragraphs = (body.paragraphs ?? []).map(paragraph => {
         const runs = (paragraph.runs ?? []).map(run => ({
             text: run.text ?? '',
@@ -610,8 +652,22 @@ const buildText = (body: PptxTextBody, w: number, h: number): RenderText => {
                     ? String(paragraph.line_spacing)
                     : '1.2',
         }
+        const bulletStyle: Record<string, string> = {}
+        if (paragraph.bullet_color) bulletStyle.color = paragraph.bullet_color
+        if (typeof paragraph.bullet_size_pt === 'number' && paragraph.bullet_size_pt > 0) {
+            bulletStyle.fontSize = `${ptToCssPx(paragraph.bullet_size_pt)}px`
+        }
+        if (paragraph.bullet_font) {
+            bulletStyle.fontFamily = [
+                quoteFont(paragraph.bullet_font),
+                "'Microsoft YaHei'",
+                "'PingFang SC'",
+                "'Noto Sans CJK SC'",
+                'sans-serif',
+            ].join(', ')
+        }
         const empty = runs.every(run => !run.text) && !paragraph.bullet
-        return { style, bullet: paragraph.bullet, runs, empty }
+        return { style, bulletStyle, bullet: paragraph.bullet, runs, empty }
     })
     return { frameStyle, containerStyle, paragraphs }
 }
@@ -1107,6 +1163,7 @@ defineExpose({
                                         :style="paragraph.style"
                                     >
                                         <span v-if="paragraph.bullet" class="pptx-bullet"
+                                            :style="paragraph.bulletStyle"
                                             >{{ paragraph.bullet }}
                                         </span>
                                         <template

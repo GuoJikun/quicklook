@@ -56,6 +56,14 @@ export type PptxNodeType = 'shape' | 'picture' | 'unsupported'
 
 export type PptxAnchor = 'top' | 'middle' | 'bottom'
 export type PptxAlign = 'left' | 'center' | 'right' | 'justify'
+export type PptxTextVertical =
+    | 'vert'
+    | 'vert270'
+    | 'eaVert'
+    | 'mongolianVert'
+    | 'wordArtVert'
+    | 'wordArtVertRtl'
+export type PptxCaps = 'all' | 'small'
 
 export interface PptxRun {
     text: string
@@ -64,6 +72,14 @@ export interface PptxRun {
     italic: boolean
     underline: boolean
     strike: boolean
+    /** 下划线样式（sng / dbl / wavy / dotted / dash 等） */
+    underline_style?: string
+    /** 文本高亮背景色（CSS） */
+    highlight?: string
+    /** 字符间距（pt，可为负） */
+    char_spacing_pt?: number
+    /** 大小写转换 */
+    caps?: PptxCaps
     color: string
     font_family?: string
     font_family_ea?: string
@@ -82,6 +98,12 @@ export interface PptxParagraph {
     /** EMU，首行缩进（负值表示悬挂缩进） */
     indent: number
     bullet?: string
+    /** 项目符号颜色（CSS） */
+    bullet_color?: string
+    /** 项目符号字号（pt） */
+    bullet_size_pt?: number
+    /** 项目符号字体 */
+    bullet_font?: string
     runs: PptxRun[]
 }
 
@@ -90,6 +112,10 @@ export interface PptxTextBody {
     /** left, top, right, bottom（EMU） */
     inset: [number, number, number, number]
     wrap: boolean
+    /** 竖排方向；缺省为横排 */
+    vertical?: PptxTextVertical
+    /** 文本旋转角度（度） */
+    rotation_deg?: number
     paragraphs: PptxParagraph[]
 }
 

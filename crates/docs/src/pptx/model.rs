@@ -208,6 +208,22 @@ pub enum PptxAnchor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum PptxTextVertical {
+    #[serde(rename = "vert")]
+    Vert,
+    #[serde(rename = "vert270")]
+    Vert270,
+    #[serde(rename = "eaVert")]
+    EaVert,
+    #[serde(rename = "mongolianVert")]
+    MongolianVert,
+    #[serde(rename = "wordArtVert")]
+    WordArtVert,
+    #[serde(rename = "wordArtVertRtl")]
+    WordArtVertRtl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PptxAlign {
     Left,
@@ -222,6 +238,12 @@ pub struct PptxTextBody {
     /// left, top, right, bottom（EMU）
     pub inset: [f64; 4],
     pub wrap: bool,
+    /// `a:bodyPr/@vert` 指定竖排方向；缺省为横排
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertical: Option<PptxTextVertical>,
+    /// `a:bodyPr/@rot` 文本旋转角度（度）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation_deg: Option<f64>,
     pub paragraphs: Vec<PptxParagraph>,
 }
 
@@ -242,7 +264,23 @@ pub struct PptxParagraph {
     /// 已计算好的项目符号/编号标记文本（如 "•" / "1."）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bullet: Option<String>,
+    /// 项目符号颜色（CSS）；`a:buClr` 或回退文本颜色
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_color: Option<String>,
+    /// 项目符号字号（pt）；按 `a:buSzPct` / `a:buSzPts` 解析
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_size_pt: Option<f64>,
+    /// 项目符号字体（`a:buFont`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_font: Option<String>,
     pub runs: Vec<PptxRun>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PptxCaps {
+    All,
+    Small,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -253,6 +291,18 @@ pub struct PptxRun {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    /// 下划线样式（`a:rPr/@u`，如 dbl / wavy / dotted）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underline_style: Option<String>,
+    /// 文本高亮背景色（CSS）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+    /// 字符间距（pt，`a:rPr/@spc`，可为负）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub char_spacing_pt: Option<f64>,
+    /// 大小写转换（`a:rPr/@cap`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caps: Option<PptxCaps>,
     pub color: String,
     /// 拉丁/默认字体
     #[serde(skip_serializing_if = "Option::is_none")]

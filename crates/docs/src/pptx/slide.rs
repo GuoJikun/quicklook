@@ -1562,6 +1562,7 @@ fn parse_table(
                         r_ins: Some(91_440.0),
                         b_ins: Some(45_720.0),
                         wrap: Some(true),
+                        ..BodyProps::default()
                     };
                     let mut cell = BodyProps::default();
                     if let Some(pr) = tc_pr {
