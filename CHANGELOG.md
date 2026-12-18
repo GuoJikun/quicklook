@@ -1,5 +1,20 @@
 # 更新日志
 
+## v1.2.0 (2026-12-18)
+
+**更新内容**
+
+* feat(pptx): 新增 PPTX 只读预览支持，覆盖 OOXML 解析、SVG + foreignObject 渲染、幻灯片导航、备注与缩放
+* feat(pptx): 支持主题配色映射、Strict OOXML 与 UTF-16 XML、隐藏幻灯片、解析提示及占位符继承
+* feat(pptx): 支持文本排版样式、竖排文本、项目符号、自动编号与 normAutofit 字号/行距缩放
+* feat(pptx): 支持表格样式与条件区域、合并单元格、单元格边框/填充/竖排文本及局部覆盖
+* feat(pptx): 支持图片裁剪、拉伸、平铺、色调与透明度效果，以及 EMF/WMF/TIFF 转 SVG/WebP
+* feat(pptx): 支持 187 个 ECMA-376 预设几何、自定义几何公式与 arcTo，以及描边端点/连接和内阴影/柔化边缘/倒影效果
+* feat(icon): 重新设计 Fluent 2 风格应用图标，更新 Windows 图标集与 favicon，移除 macOS/UWP 图标资源
+* refactor(cache): PDF、EPUB、图片、视频与 PPTX 媒体缓存统一为 BLAKE3 内容寻址与原子写入
+* fix(cache): 修复同大小同时间戳文件覆盖时 content_hash 返回旧摘要的问题
+* fix(pptx): 修复 XML 部件在校验大小上限前按 512 MiB 上限完整解压的问题
+
 ## v1.1.0 (2026-12-16)
 
 **更新内容**

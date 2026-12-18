@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "1.1.0"
+version = "1.2.0"
 description = "Windows 平台的文件预览工具"
 authors = ["GuoJikun <guojikun486546@163.com>"]
 license = ""
