@@ -11,7 +11,10 @@ use super::geometry;
 use super::model::*;
 use super::package::Relationships;
 use super::text::{self, BodyProps, ListStyle};
-use super::theme::{ColorMap, FillTemplate, LineTemplate, Theme, parse_fill_template, parse_theme};
+use super::theme::{
+    ColorMap, FillTemplate, LineTemplate, ObjectDefaults, ResolvedEffect, Theme,
+    parse_effect_template, parse_fill_template, parse_theme,
+};
 use super::xml::{self, XmlNode};
 
 #[derive(Debug, Clone, Copy)]
@@ -245,6 +248,7 @@ pub(crate) fn read_deck(parser: &mut Parser) -> Result<PptxDeck> {
                     index: idx as u32,
                     background,
                     nodes: Vec::new(),
+                    hidden: false,
                     notes: None,
                 });
             },
@@ -675,21 +679,51 @@ fn find_fill_child<'a, 'i>(parent: XmlNode<'a, 'i>) -> Option<XmlNode<'a, 'i>> {
     })
 }
 
-fn parse_shape_shadow(sp_pr: XmlNode<'_, '_>, theme: &Theme, map: &ColorMap) -> Option<PptxShadow> {
-    let node = xml::child(sp_pr, "effectLst").and_then(|e| xml::child(e, "outerShdw"))?;
-    let blur = xml::attr_f64(node, "blurRad").unwrap_or(0.0).max(0.0);
-    let dist = xml::attr_f64(node, "dist").unwrap_or(0.0).max(0.0);
-    let dir = xml::attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0;
-    let rad = dir.to_radians();
-    let color = xml::first_element_child(node)
-        .and_then(parse_color_template)
-        .and_then(|ct| theme.resolve_color_template_for(&ct, map, None))?;
-    Some(PptxShadow {
-        color,
-        blur_emu: blur,
-        offset_x_emu: dist * rad.cos(),
-        offset_y_emu: dist * rad.sin(),
-    })
+/// 本地 `effectLst` 优先于 `p:style/a:effectRef`；返回 `None` 表示两者都未声明，可回退主题默认效果。
+fn own_or_style_effect(
+    sp_pr: Option<XmlNode<'_, '_>>,
+    style: Option<XmlNode<'_, '_>>,
+    theme: &Theme,
+    map: &ColorMap,
+) -> Option<ResolvedEffect> {
+    if let Some(effect_lst) = sp_pr.and_then(|p| xml::child(p, "effectLst")) {
+        // 空的 effectLst 表示显式取消效果，不再继承 effectRef。
+        return Some(parse_effect_template(effect_lst).resolve(theme, map, None));
+    }
+    if let Some(effect_ref) = style.and_then(|s| xml::child(s, "effectRef")) {
+        let idx = xml::attr_u32(effect_ref, "idx").unwrap_or(0) as usize;
+        if idx == 0 {
+            return Some(ResolvedEffect::default());
+        }
+        let ph = xml::first_element_child(effect_ref)
+            .and_then(parse_color_template)
+            .and_then(|ct| theme.resolve_color_rgb_for(&ct, map, None));
+        return Some(
+            theme
+                .effect_styles
+                .get(idx - 1)
+                .map(|tpl| tpl.resolve(theme, map, ph))
+                .unwrap_or_default(),
+        );
+    }
+    None
+}
+
+fn parse_shape_effect(
+    sp_pr: Option<XmlNode<'_, '_>>,
+    style: Option<XmlNode<'_, '_>>,
+    theme: &Theme,
+    map: &ColorMap,
+    defaults: Option<&ObjectDefaults>,
+    is_connector: bool,
+) -> ResolvedEffect {
+    own_or_style_effect(sp_pr, style, theme, map)
+        .or_else(|| {
+            defaults
+                .and_then(|d| d.effect_for(is_connector))
+                .map(|tpl| tpl.resolve(theme, map, None))
+        })
+        .unwrap_or_default()
 }
 
 fn parse_line_node(node: XmlNode<'_, '_>) -> LineSpec {
@@ -920,6 +954,8 @@ fn parse_sp(
 
     let sp_pr = xml::child(sp, "spPr");
     let style = xml::child(sp, "style");
+    let is_connector = xml::is_node(sp, "cxnSp");
+    let object_defaults = ctx.theme.object_defaults.as_ref();
     let xfrm = sp_pr
         .and_then(|p| xml::child(p, "xfrm"))
         .and_then(parse_xfrm_node)
@@ -944,7 +980,11 @@ fn parse_sp(
             Some(spec) => {
                 resolve_fill_spec(parser, ctx.part, ctx.rels, &spec, ctx.theme, ctx.map, None)
             },
-            None => inherited_fill,
+            None => inherited_fill.or_else(|| {
+                object_defaults
+                    .and_then(|d| d.fill_for(is_connector))
+                    .and_then(|tpl| resolve_template_fill_no_pkg(ctx.theme, ctx.map, tpl, None))
+            }),
         }
     };
     let inherited_stroke = layout_ph
@@ -953,9 +993,20 @@ fn parse_sp(
         .flatten();
     let stroke = match parse_shape_line_spec(sp_pr, style) {
         Some(spec) => resolve_line_spec(ctx.theme, ctx.map, &spec),
-        None => inherited_stroke,
+        None => inherited_stroke.or_else(|| {
+            object_defaults
+                .and_then(|d| d.line_for(is_connector))
+                .and_then(|lt| resolve_line_template(ctx.theme, ctx.map, lt, &LineSpec::default()))
+        }),
     };
-    let shadow = sp_pr.and_then(|p| parse_shape_shadow(p, ctx.theme, ctx.map));
+    let effect = parse_shape_effect(
+        sp_pr,
+        style,
+        ctx.theme,
+        ctx.map,
+        object_defaults,
+        is_connector,
+    );
 
     let (preset, path) = if let Some(prst_geom) = sp_pr.and_then(|p| xml::child(p, "prstGeom")) {
         let prst = xml::attr(prst_geom, "prst").unwrap_or("rect").to_string();
@@ -1036,7 +1087,8 @@ fn parse_sp(
         fill,
         stroke,
         borders: None,
-        shadow,
+        shadow: effect.shadow,
+        glow: effect.glow,
         preset,
         path,
         text,
@@ -1102,6 +1154,7 @@ fn parse_pic(
     let style = xml::child(pic, "style");
     let stroke = parse_shape_line_spec(sp_pr, style)
         .and_then(|spec| resolve_line_spec(ctx.theme, ctx.map, &spec));
+    let effect = parse_shape_effect(sp_pr, style, ctx.theme, ctx.map, None, false);
 
     let (node_type, label, path) = if loaded {
         (PptxNodeType::Picture, None, None)
@@ -1126,7 +1179,8 @@ fn parse_pic(
         fill: None,
         stroke,
         borders: None,
-        shadow: None,
+        shadow: effect.shadow,
+        glow: effect.glow,
         preset: None,
         path,
         text: None,
@@ -1361,6 +1415,7 @@ fn parse_graphic_frame(
         stroke: None,
         borders: None,
         shadow: None,
+        glow: None,
         preset: None,
         path: Some(geometry::rect_path(xfrm.w.max(0.0), xfrm.h.max(0.0))),
         text: None,
@@ -1639,11 +1694,15 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
             index,
             background,
             nodes: Vec::new(),
+            // 幻灯片部件缺失时无法读取 show 属性
+            hidden: false,
             notes: None,
         });
     };
     let doc = xml::parse_doc(&slide_text, part)?;
     let root = doc.root_element();
+    // `p:sld/@show` 缺省为 true；show="0" 表示隐藏幻灯片（普通视图仍渲染）。
+    let hidden = !xml::attr_bool(root, "show").unwrap_or(true);
     let mut map = env.base_map.clone();
     apply_clr_map_override(root, &mut map);
     let default_style = parser.default_text_style.clone();
@@ -1685,7 +1744,7 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
     }
 
     let notes = parse_notes(parser, part, &slide_rels);
-    Ok(PptxSlide { index, background, nodes, notes })
+    Ok(PptxSlide { index, background, nodes, hidden, notes })
 }
 
 #[cfg(test)]
@@ -1778,13 +1837,82 @@ mod tests {
             </a:effectLst>
           </p:spPr>"#;
         let doc = xml::parse_doc(xml, "shadow").unwrap();
-        let shadow =
-            parse_shape_shadow(doc.root_element(), &Theme::default(), &ColorMap::default())
-                .expect("shadow");
+        let shadow = parse_shape_effect(
+            Some(doc.root_element()),
+            None,
+            &Theme::default(),
+            &ColorMap::default(),
+            None,
+            false,
+        )
+        .shadow
+        .expect("shadow");
         assert_eq!(shadow.color, "rgba(0, 0, 0, 0.4)");
         assert_eq!(shadow.blur_emu, 63_500.0);
         assert!(shadow.offset_x_emu > 0.0);
         assert!(shadow.offset_y_emu > 0.0);
+    }
+
+    #[test]
+    fn effect_ref_uses_theme_effect_style_and_own_effect_wins() {
+        use super::super::theme::{EffectTemplate, ShadowTemplate};
+
+        let mut theme = Theme::default();
+        theme
+            .colors
+            .insert("accent1".to_string(), [0x11, 0x22, 0x33]);
+        let color_doc = xml::parse_doc(
+            r#"<a:schemeClr xmlns:a="urn:a" val="phClr"><a:alpha val="50000"/></a:schemeClr>"#,
+            "color",
+        )
+        .unwrap();
+        theme.effect_styles = vec![EffectTemplate {
+            shadow: Some(ShadowTemplate {
+                color: Some(parse_color_template(color_doc.root_element()).unwrap()),
+                blur_emu: 63_500.0,
+                dist_emu: 38_100.0,
+                dir_deg: 270.0,
+            }),
+            glow: None,
+        }];
+
+        let style_doc = xml::parse_doc(
+            r#"<p:style xmlns:p="urn:p" xmlns:a="urn:a"><a:effectRef idx="1"><a:schemeClr val="accent1"/></a:effectRef></p:style>"#,
+            "style",
+        )
+        .unwrap();
+        let effect = parse_shape_effect(
+            None,
+            Some(style_doc.root_element()),
+            &theme,
+            &ColorMap::default(),
+            None,
+            false,
+        );
+        let shadow = effect
+            .shadow
+            .expect("effectRef should resolve theme shadow");
+        assert_eq!(shadow.color, "rgba(17, 34, 51, 0.5)");
+        assert_eq!(shadow.blur_emu, 63_500.0);
+        assert!(shadow.offset_x_emu.abs() < 1e-6);
+        assert!((shadow.offset_y_emu + 38_100.0).abs() < 1e-6);
+
+        let own_doc = xml::parse_doc(
+            r#"<p:spPr xmlns:p="urn:p" xmlns:a="urn:a"><a:effectLst><a:outerShdw blurRad="1000" dist="0" dir="0"><a:srgbClr val="FF0000"/></a:outerShdw></a:effectLst></p:spPr>"#,
+            "spPr",
+        )
+        .unwrap();
+        let own = parse_shape_effect(
+            Some(own_doc.root_element()),
+            Some(style_doc.root_element()),
+            &theme,
+            &ColorMap::default(),
+            None,
+            false,
+        );
+        let own_shadow = own.shadow.expect("own effectLst should win");
+        assert_eq!(own_shadow.color, "#FF0000");
+        assert_eq!(own_shadow.blur_emu, 1000.0);
     }
 
     #[test]

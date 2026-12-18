@@ -38,6 +38,12 @@ export interface PptxShadow {
     offset_y_emu: number
 }
 
+/** 形状发光（`a:glow`），前端以零偏移阴影近似渲染 */
+export interface PptxGlow {
+    color: string
+    radius_emu: number
+}
+
 export interface PptxCrop {
     /** 四边被裁掉的比例（0..1） */
     l: number
@@ -101,6 +107,7 @@ export interface PptxNode {
     stroke?: PptxStroke
     borders?: PptxBorders
     shadow?: PptxShadow
+    glow?: PptxGlow
     preset?: string
     path?: string
     text?: PptxTextBody
@@ -115,6 +122,8 @@ export interface PptxSlide {
     background: PptxFill | null
     nodes: PptxNode[]
     notes?: string
+    /** 幻灯片 `show="0"`：普通视图仍渲染，仅作标记 */
+    hidden: boolean
 }
 
 export interface PptxDeck {

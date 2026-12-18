@@ -229,6 +229,51 @@ fn convert_raster_to_webp(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> 
     Ok(out)
 }
 
+/// 解码 XML 部件字节：支持 UTF-8（含 BOM）与 UTF-16 LE/BE（BOM 或无 BOM 的 `<'` 起始）。
+fn decode_xml_text(bytes: &[u8], part: &str) -> Result<String> {
+    let invalid_utf8 = |e: std::string::FromUtf8Error| {
+        QuickLookError::PptxParse(format!("部件编码无效 ({part}): {e}"))
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8(rest.to_vec()).map_err(invalid_utf8);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(rest, true, part);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(rest, false, part);
+    }
+    if bytes.len() >= 2 && bytes[0] == b'<' && bytes[1] == 0 {
+        return decode_utf16(bytes, true, part);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0 && bytes[1] == b'<' {
+        return decode_utf16(bytes, false, part);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(invalid_utf8)
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool, part: &str) -> Result<String> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err(QuickLookError::PptxParse(format!(
+            "部件编码无效 ({part}): UTF-16 字节数为奇数"
+        )));
+    }
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            if little_endian {
+                u16::from_le_bytes(*pair)
+            } else {
+                u16::from_be_bytes(*pair)
+            }
+        })
+        .collect();
+    String::from_utf16(&units)
+        .map_err(|e| QuickLookError::PptxParse(format!("部件编码无效 ({part}): {e}")))
+}
+
 pub(crate) struct Package {
     archive: ZipArchive<File>,
     part_index: HashMap<String, String>,
@@ -311,13 +356,7 @@ impl Package {
         if bytes.len() as u64 > self.limits.max_xml_bytes {
             return Err(QuickLookError::PptxTooLarge);
         }
-        let text = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-            String::from_utf8(rest.to_vec())
-        } else {
-            String::from_utf8(bytes)
-        }
-        .map_err(|e| QuickLookError::PptxParse(format!("部件编码无效 ({part}): {e}")))?;
-        Ok(Some(text))
+        Ok(Some(decode_xml_text(&bytes, part)?))
     }
 
     pub fn rels(&mut self, part: &str) -> Relationships {
@@ -504,6 +543,36 @@ mod tests {
         assert!(webp.starts_with(b"RIFF") && &webp[8..12] == b"WEBP");
         let decoded = image::load_from_memory_with_format(&webp, image::ImageFormat::WebP).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (2, 2));
+    }
+
+    #[test]
+    fn decodes_utf8_and_utf16_xml_parts() {
+        assert_eq!(decode_xml_text(b"\xEF\xBB\xBF<a/>", "p").unwrap(), "<a/>");
+        let text = "<a:主题/>";
+        let mut le = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            le.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_xml_text(&le, "p").unwrap(), text);
+        let mut be = vec![0xFE, 0xFF];
+        for u in text.encode_utf16() {
+            be.extend_from_slice(&u.to_be_bytes());
+        }
+        assert_eq!(decode_xml_text(&be, "p").unwrap(), text);
+
+        let mut le_no_bom = Vec::new();
+        for u in "<a/>".encode_utf16() {
+            le_no_bom.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_xml_text(&le_no_bom, "p").unwrap(), "<a/>");
+        let mut be_no_bom = Vec::new();
+        for u in "<a/>".encode_utf16() {
+            be_no_bom.extend_from_slice(&u.to_be_bytes());
+        }
+        assert_eq!(decode_xml_text(&be_no_bom, "p").unwrap(), "<a/>");
+
+        assert!(decode_xml_text(&[0xFF, 0xFE, 0x41], "p").is_err());
+        assert!(decode_xml_text(&[0xFF, 0x00], "p").is_err());
     }
 
     #[test]

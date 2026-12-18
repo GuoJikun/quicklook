@@ -7,6 +7,8 @@ use quicklook_error::{QuickLookError, Result};
 use roxmltree::{Document, Node, ParsingOptions};
 
 pub const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/// Strict OOXML（ISO/IEC 29500 Strict）使用独立的关系命名空间。
+pub const NS_R_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 
 pub type XmlNode<'a, 'i> = Node<'a, 'i>;
 
@@ -61,9 +63,10 @@ pub fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attribute(name)
 }
 
-/// OOXML 关系命名空间属性（`r:id` / `r:embed` / `r:link` 等）。
+/// OOXML 关系命名空间属性（`r:id` / `r:embed` / `r:link` 等），同时兼容 Transitional 与 Strict。
 pub fn rel_attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attribute((NS_R, name))
+        .or_else(|| node.attribute((NS_R_STRICT, name)))
 }
 
 pub fn attr_f64(node: Node<'_, '_>, name: &str) -> Option<f64> {

@@ -15,6 +15,8 @@ pub struct PptxSlide {
     pub index: u32,
     pub background: Option<PptxFill>,
     pub nodes: Vec<PptxNode>,
+    /// 幻灯片 XML 中 `show="0"` / `show="false"`（普通视图仍渲染，仅标记）
+    pub hidden: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
 }
@@ -50,6 +52,9 @@ pub struct PptxNode {
     pub borders: Option<PptxBorders>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow: Option<PptxShadow>,
+    /// 形状发光（`a:glow`，来自本地 `effectLst` 或主题 `effectStyleLst`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<PptxGlow>,
     /// 预设几何名称（自定义几何为 None）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
@@ -86,6 +91,7 @@ impl PptxNode {
             stroke: None,
             borders: None,
             shadow: None,
+            glow: None,
             preset: None,
             path: None,
             text: None,
@@ -154,7 +160,7 @@ pub struct PptxBorders {
     pub left: Option<PptxStroke>,
 }
 
-/// 形状外阴影（`a:outerShdw`）。
+/// 形状外阴影（`a:outerShdw` / `a:prstShdw`）。
 #[derive(Debug, Clone, Serialize)]
 pub struct PptxShadow {
     /// CSS 颜色（可含 alpha）
@@ -162,6 +168,14 @@ pub struct PptxShadow {
     pub blur_emu: f64,
     pub offset_x_emu: f64,
     pub offset_y_emu: f64,
+}
+
+/// 形状发光（`a:glow`）；前端以零偏移阴影近似渲染。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxGlow {
+    /// CSS 颜色（可含 alpha）
+    pub color: String,
+    pub radius_emu: f64,
 }
 
 impl PptxBorders {

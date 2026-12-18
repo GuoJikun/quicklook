@@ -233,6 +233,9 @@ export default {
         zoomOut: 'Zoom out',
         notes: 'Notes',
         noNotes: 'No notes for this slide',
+        hiddenSlide: 'Hidden',
+        warnings: 'Notices',
+        warningsTitle: 'Parse notices ({count})',
         unsupported: {
             chart: 'Chart',
             smartart: 'SmartArt',

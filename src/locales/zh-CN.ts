@@ -233,6 +233,9 @@ export default {
         zoomOut: '缩小',
         notes: '备注',
         noNotes: '本页没有备注',
+        hiddenSlide: '隐藏页',
+        warnings: '解析提示',
+        warningsTitle: '解析提示（{count}）',
         unsupported: {
             chart: '图表',
             smartart: 'SmartArt',

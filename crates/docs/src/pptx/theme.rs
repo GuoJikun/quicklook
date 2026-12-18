@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use quicklook_error::Result;
 
 use super::color::{self, ColorTemplate, parse_color_template};
-use super::model::{PptxFill, PptxGradientStop};
+use super::model::{PptxFill, PptxGlow, PptxGradientStop, PptxShadow};
 use super::xml::{self, XmlNode};
 
 #[derive(Debug, Clone, Default)]
@@ -45,6 +45,10 @@ pub(crate) struct Theme {
     pub fill_styles: Vec<FillTemplate>,
     pub bg_fill_styles: Vec<FillTemplate>,
     pub line_styles: Vec<LineTemplate>,
+    /// 主题 `effectStyleLst`，供形状/图片的 `p:style/a:effectRef` 引用
+    pub effect_styles: Vec<EffectTemplate>,
+    /// 主题 `a:objectDefaults` 的默认形状/线条外观
+    pub object_defaults: Option<ObjectDefaults>,
 }
 
 impl Theme {
@@ -209,6 +213,166 @@ pub(crate) struct LineTemplate {
     pub dash: Option<String>,
 }
 
+/// 主题效果模板中的阴影（`outerShdw` / `prstShdw`）。
+#[derive(Debug, Clone)]
+pub(crate) struct ShadowTemplate {
+    pub color: Option<ColorTemplate>,
+    pub blur_emu: f64,
+    pub dist_emu: f64,
+    pub dir_deg: f64,
+}
+
+/// 主题效果模板中的发光（`glow`）。
+#[derive(Debug, Clone)]
+pub(crate) struct GlowTemplate {
+    pub color: Option<ColorTemplate>,
+    pub radius_emu: f64,
+}
+
+/// 效果列表模板（`effectLst` / `effectStyleLst/effectStyle`）。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct EffectTemplate {
+    pub shadow: Option<ShadowTemplate>,
+    pub glow: Option<GlowTemplate>,
+}
+
+/// 已解析为 CSS 颜色与 EMU 尺寸的效果。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResolvedEffect {
+    pub shadow: Option<PptxShadow>,
+    pub glow: Option<PptxGlow>,
+}
+
+impl EffectTemplate {
+    /// `ph` 用于解析 `effectRef` 携带的 `phClr` 颜色。
+    pub fn resolve(&self, theme: &Theme, map: &ColorMap, ph: Option<[u8; 3]>) -> ResolvedEffect {
+        let shadow = self.shadow.as_ref().and_then(|tpl| {
+            let color = tpl
+                .color
+                .as_ref()
+                .and_then(|ct| theme.resolve_color_template_for(ct, map, ph))?;
+            let rad = tpl.dir_deg.to_radians();
+            Some(PptxShadow {
+                color,
+                blur_emu: tpl.blur_emu,
+                offset_x_emu: tpl.dist_emu * rad.cos(),
+                offset_y_emu: tpl.dist_emu * rad.sin(),
+            })
+        });
+        let glow = self.glow.as_ref().and_then(|tpl| {
+            let color = tpl
+                .color
+                .as_ref()
+                .and_then(|ct| theme.resolve_color_template_for(ct, map, ph))?;
+            Some(PptxGlow { color, radius_emu: tpl.radius_emu })
+        });
+        ResolvedEffect { shadow, glow }
+    }
+}
+
+/// 主题 `objectDefaults`：未显式设置填充/描边/效果且无 `p:style` 时的回退。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ObjectDefaults {
+    pub shape_fill: Option<FillTemplate>,
+    pub shape_line: Option<LineTemplate>,
+    pub shape_effect: Option<EffectTemplate>,
+    pub line_line: Option<LineTemplate>,
+    pub line_effect: Option<EffectTemplate>,
+}
+
+impl ObjectDefaults {
+    pub fn fill_for(&self, is_connector: bool) -> Option<&FillTemplate> {
+        if is_connector {
+            None
+        } else {
+            self.shape_fill.as_ref()
+        }
+    }
+
+    pub fn line_for(&self, is_connector: bool) -> Option<&LineTemplate> {
+        if is_connector {
+            self.line_line.as_ref()
+        } else {
+            self.shape_line.as_ref()
+        }
+    }
+
+    pub fn effect_for(&self, is_connector: bool) -> Option<&EffectTemplate> {
+        if is_connector {
+            self.line_effect.as_ref()
+        } else {
+            self.shape_effect.as_ref()
+        }
+    }
+}
+
+fn first_fill_child<'a, 'i>(parent: XmlNode<'a, 'i>) -> Option<XmlNode<'a, 'i>> {
+    parent.children().find(|c| {
+        c.is_element()
+            && matches!(
+                c.tag_name().name(),
+                "noFill" | "solidFill" | "gradFill" | "pattFill" | "blipFill"
+            )
+    })
+}
+
+fn parse_shadow_template(node: XmlNode<'_, '_>) -> ShadowTemplate {
+    ShadowTemplate {
+        color: xml::first_element_child(node).and_then(parse_color_template),
+        blur_emu: xml::attr_f64(node, "blurRad").unwrap_or(0.0).max(0.0),
+        dist_emu: xml::attr_f64(node, "dist").unwrap_or(0.0).max(0.0),
+        dir_deg: xml::attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0,
+    }
+}
+
+/// 解析 `a:effectLst`（形状本地效果或主题 `effectStyleLst` 条目内效果）。
+pub(crate) fn parse_effect_template(effect_lst: XmlNode<'_, '_>) -> EffectTemplate {
+    let mut tpl = EffectTemplate::default();
+    for child in effect_lst.children().filter(|c| c.is_element()) {
+        match child.tag_name().name() {
+            "outerShdw" | "prstShdw" if tpl.shadow.is_none() => {
+                tpl.shadow = Some(parse_shadow_template(child));
+            },
+            "glow" if tpl.glow.is_none() => {
+                tpl.glow = Some(GlowTemplate {
+                    color: xml::first_element_child(child).and_then(parse_color_template),
+                    radius_emu: xml::attr_f64(child, "rad").unwrap_or(0.0).max(0.0),
+                });
+            },
+            _ => {},
+        }
+    }
+    tpl
+}
+
+fn parse_object_defaults(node: XmlNode<'_, '_>) -> Option<ObjectDefaults> {
+    let sp_pr = xml::child(node, "spDef").and_then(|d| xml::child(d, "spPr"));
+    let ln_pr = xml::child(node, "lnDef").and_then(|d| xml::child(d, "spPr"));
+    let defaults = ObjectDefaults {
+        shape_fill: sp_pr
+            .and_then(first_fill_child)
+            .and_then(parse_fill_template),
+        shape_line: sp_pr
+            .and_then(|p| xml::child(p, "ln"))
+            .and_then(parse_line_template),
+        shape_effect: sp_pr
+            .and_then(|p| xml::child(p, "effectLst"))
+            .map(parse_effect_template),
+        line_line: ln_pr
+            .and_then(|p| xml::child(p, "ln"))
+            .and_then(parse_line_template),
+        line_effect: ln_pr
+            .and_then(|p| xml::child(p, "effectLst"))
+            .map(parse_effect_template),
+    };
+    (defaults.shape_fill.is_some()
+        || defaults.shape_line.is_some()
+        || defaults.shape_effect.is_some()
+        || defaults.line_line.is_some()
+        || defaults.line_effect.is_some())
+    .then_some(defaults)
+}
+
 pub(crate) fn parse_fill_template(node: XmlNode<'_, '_>) -> Option<FillTemplate> {
     match node.tag_name().name() {
         "noFill" => Some(FillTemplate::None),
@@ -366,6 +530,22 @@ pub(crate) fn parse_theme(text: &str, part: &str) -> Result<Theme> {
                 .filter_map(|c| parse_line_template(c))
                 .collect();
         }
+        if let Some(list) = xml::child(fmt_scheme, "effectStyleLst") {
+            // 保留条目位置：effectRef 的 idx 是 1-based 索引，空效果也占位。
+            theme.effect_styles = list
+                .children()
+                .filter(|c| c.is_element() && xml::is_node(*c, "effectStyle"))
+                .map(|style| {
+                    xml::child(style, "effectLst")
+                        .map(parse_effect_template)
+                        .unwrap_or_default()
+                })
+                .collect();
+        }
+    }
+
+    if let Some(defaults) = xml::child(root, "objectDefaults") {
+        theme.object_defaults = parse_object_defaults(defaults);
     }
 
     Ok(theme)
@@ -433,6 +613,107 @@ mod tests {
             },
             other => panic!("expected radial gradient, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_effect_style_list_and_object_defaults() {
+        const XML: &str = r#"<a:theme xmlns:a="urn:a" name="t">
+          <a:themeElements>
+            <a:clrScheme name="c">
+              <a:dk1><a:srgbClr val="000000"/></a:dk1>
+              <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+              <a:accent1><a:srgbClr val="112233"/></a:accent1>
+              <a:accent2><a:srgbClr val="445566"/></a:accent2>
+            </a:clrScheme>
+            <a:fontScheme name="f">
+              <a:majorFont><a:latin typeface="A"/></a:majorFont>
+              <a:minorFont><a:latin typeface="B"/></a:minorFont>
+            </a:fontScheme>
+            <a:fmtScheme name="fmt">
+              <a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+              <a:lnStyleLst><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>
+              <a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>
+              <a:effectStyleLst>
+                <a:effectStyle><a:effectLst/></a:effectStyle>
+                <a:effectStyle>
+                  <a:effectLst>
+                    <a:outerShdw blurRad="40000" dist="20000" dir="5400000">
+                      <a:schemeClr val="phClr"><a:alpha val="60000"/></a:schemeClr>
+                    </a:outerShdw>
+                  </a:effectLst>
+                </a:effectStyle>
+                <a:effectStyle>
+                  <a:effectLst>
+                    <a:glow rad="127000"><a:schemeClr val="phClr"/></a:glow>
+                  </a:effectLst>
+                </a:effectStyle>
+              </a:effectStyleLst>
+            </a:fmtScheme>
+          </a:themeElements>
+          <a:objectDefaults>
+            <a:spDef>
+              <a:spPr>
+                <a:solidFill><a:schemeClr val="accent1"/></a:solidFill>
+                <a:ln w="25400">
+                  <a:solidFill><a:schemeClr val="accent2"/></a:solidFill>
+                  <a:prstDash val="dash"/>
+                </a:ln>
+                <a:effectLst>
+                  <a:outerShdw blurRad="10000" dist="5000" dir="0"><a:srgbClr val="000000"/></a:outerShdw>
+                </a:effectLst>
+              </a:spPr>
+            </a:spDef>
+            <a:lnDef>
+              <a:spPr>
+                <a:ln w="19050"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>
+              </a:spPr>
+            </a:lnDef>
+          </a:objectDefaults>
+        </a:theme>"#;
+        let theme = parse_theme(XML, "theme.xml").unwrap();
+        assert_eq!(theme.effect_styles.len(), 3);
+        assert!(theme.effect_styles[0].shadow.is_none());
+        assert_eq!(
+            theme.effect_styles[1].shadow.as_ref().unwrap().blur_emu,
+            40_000.0
+        );
+
+        let resolved =
+            theme.effect_styles[1].resolve(&theme, &ColorMap::default(), Some([255, 255, 255]));
+        let shadow = resolved.shadow.expect("theme shadow");
+        assert_eq!(shadow.color, "rgba(255, 255, 255, 0.6)");
+        assert_eq!(shadow.blur_emu, 40_000.0);
+        assert!(shadow.offset_x_emu.abs() < 1e-6);
+        assert!((shadow.offset_y_emu - 20_000.0).abs() < 1e-6);
+
+        let glow = theme.effect_styles[2]
+            .resolve(&theme, &ColorMap::default(), Some([17, 34, 51]))
+            .glow
+            .expect("theme glow");
+        assert_eq!(glow.color, "#112233");
+        assert_eq!(glow.radius_emu, 127_000.0);
+
+        let defaults = theme.object_defaults.as_ref().expect("objectDefaults");
+        let fill = defaults
+            .fill_for(false)
+            .unwrap()
+            .resolve_with(&theme, &ColorMap::default(), None)
+            .unwrap();
+        assert!(matches!(fill, PptxFill::Solid { ref color } if color == "#112233"));
+        assert!(defaults.fill_for(true).is_none());
+        let shape_line = defaults.line_for(false).expect("spDef line");
+        assert_eq!(shape_line.width_emu, 25_400.0);
+        assert_eq!(shape_line.dash.as_deref(), Some("dash"));
+        assert_eq!(defaults.line_for(true).unwrap().width_emu, 19_050.0);
+        let default_shadow = defaults
+            .effect_for(false)
+            .unwrap()
+            .resolve(&theme, &ColorMap::default(), None)
+            .shadow
+            .expect("spDef shadow");
+        assert_eq!(default_shadow.color, "#000000");
+        assert_eq!(default_shadow.blur_emu, 10_000.0);
+        assert!(defaults.effect_for(true).is_none());
     }
 
     #[test]

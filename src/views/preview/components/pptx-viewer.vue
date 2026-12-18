@@ -665,11 +665,17 @@ const buildRenderedNode = (
         (kind === 'shape' && !node.borders && node.fill?.type === 'solid'
             ? { color: node.fill.color || '#000000', width: 9525 }
             : undefined)
-    const shadowStyle = node.shadow
-        ? {
-              filter: `drop-shadow(${node.shadow.offset_x_emu}px ${node.shadow.offset_y_emu}px ${node.shadow.blur_emu}px ${node.shadow.color})`,
-          }
-        : undefined
+    // 发光以零偏移阴影近似（CSS drop-shadow 无扩散半径）；与阴影同时存在时按顺序串联。
+    const filters: string[] = []
+    if (node.glow) {
+        filters.push(`drop-shadow(0 0 ${node.glow.radius_emu}px ${node.glow.color})`)
+    }
+    if (node.shadow) {
+        filters.push(
+            `drop-shadow(${node.shadow.offset_x_emu}px ${node.shadow.offset_y_emu}px ${node.shadow.blur_emu}px ${node.shadow.color})`,
+        )
+    }
+    const shadowStyle = filters.length > 0 ? { filter: filters.join(' ') } : undefined
     let image: RenderImage | undefined
     let label: string | undefined
     let labelSize: number | undefined
@@ -1041,6 +1047,7 @@ defineExpose({
                                 :height="node.image.h"
                                 preserveAspectRatio="none"
                                 :clip-path="`url(#${node.image.clipId})`"
+                                :style="node.shadowStyle"
                             />
                             <rect
                                 v-if="node.strokeBox"

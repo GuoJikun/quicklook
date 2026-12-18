@@ -268,10 +268,8 @@ fn notes_xml() -> String {
     )
 }
 
-fn build_fixture() -> Vec<u8> {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default();
-    let files: Vec<(String, Vec<u8>)> = vec![
+fn fixture_files() -> Vec<(String, Vec<u8>)> {
+    vec![
         ("_rels/.rels".to_string(), root_rels().into_bytes()),
         (
             "ppt/presentation.xml".to_string(),
@@ -314,12 +312,273 @@ fn build_fixture() -> Vec<u8> {
             "ppt/media/image1.png".to_string(),
             vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4],
         ),
-    ];
+    ]
+}
+
+fn write_zip_fixture(tag: &str, files: Vec<(String, Vec<u8>)>) -> String {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
     for (name, bytes) in files {
         writer.start_file(name, options).unwrap();
         writer.write_all(&bytes).unwrap();
     }
+    let bytes = writer.finish().unwrap().into_inner();
+    let path = std::env::temp_dir().join(format!(
+        "quicklook-pptx-{tag}-{}-{}.pptx",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, bytes).unwrap();
+    path.to_string_lossy().to_string()
+}
+
+fn fixture_with_overrides(tag: &str, overrides: &[(&str, Vec<u8>)]) -> String {
+    let mut files = fixture_files();
+    for (name, bytes) in overrides {
+        if let Some(entry) = files.iter_mut().find(|(n, _)| n == name) {
+            entry.1 = bytes.clone();
+        } else {
+            files.push(((*name).to_string(), bytes.clone()));
+        }
+    }
+    write_zip_fixture(tag, files)
+}
+
+fn build_fixture() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    for (name, bytes) in fixture_files() {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
     writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn parses_strict_ooxml_relationship_namespace() {
+    const NS_R_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+    const REL_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+    let swap = |s: String| s.replace(NS_R, NS_R_STRICT).replace(REL_BASE, REL_STRICT);
+    let path = fixture_with_overrides(
+        "strict",
+        &[
+            ("_rels/.rels", swap(root_rels()).into_bytes()),
+            (
+                "ppt/presentation.xml",
+                swap(presentation_xml()).into_bytes(),
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                swap(presentation_rels()).into_bytes(),
+            ),
+            ("ppt/slides/slide1.xml", swap(slide_xml()).into_bytes()),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                swap(slide_rels()).into_bytes(),
+            ),
+            (
+                "ppt/slideLayouts/slideLayout1.xml",
+                swap(layout_xml()).into_bytes(),
+            ),
+            (
+                "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+                swap(layout_rels()).into_bytes(),
+            ),
+            (
+                "ppt/slideMasters/slideMaster1.xml",
+                swap(master_xml()).into_bytes(),
+            ),
+            (
+                "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                swap(master_rels()).into_bytes(),
+            ),
+        ],
+    );
+    let deck = read_pptx(&path).expect("strict pptx should parse");
+    assert_eq!(deck.slides.len(), 1);
+    assert_eq!(
+        deck.slides[0].nodes.iter().filter(|n| n.id == "2").count(),
+        1
+    );
+    let title = deck.slides[0].nodes.iter().find(|n| n.id == "2").unwrap();
+    assert_eq!(
+        title.text.as_ref().unwrap().paragraphs[0].runs[0].text,
+        "测试标题"
+    );
+    let pic = deck.slides[0]
+        .nodes
+        .iter()
+        .find(|n| n.id == "6")
+        .expect("picture");
+    assert_eq!(pic.node_type, PptxNodeType::Picture);
+    assert!(pic.src.is_some(), "strict r:embed should resolve media");
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}
+
+#[test]
+fn decodes_utf16_xml_parts_end_to_end() {
+    let encode_utf16 = |text: &str, little_endian: bool, bom: bool| -> Vec<u8> {
+        let mut out = Vec::new();
+        if bom {
+            if little_endian {
+                out.extend_from_slice(&[0xFF, 0xFE]);
+            } else {
+                out.extend_from_slice(&[0xFE, 0xFF]);
+            }
+        }
+        for unit in text.encode_utf16() {
+            if little_endian {
+                out.extend_from_slice(&unit.to_le_bytes());
+            } else {
+                out.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+        out
+    };
+    let path = fixture_with_overrides(
+        "utf16",
+        &[
+            (
+                "ppt/presentation.xml",
+                encode_utf16(&presentation_xml(), true, true),
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                encode_utf16(&slide_xml(), false, true),
+            ),
+            (
+                "ppt/theme/theme1.xml",
+                encode_utf16(&theme_xml(), true, false),
+            ),
+        ],
+    );
+    let deck = read_pptx(&path).expect("utf16 presentation parts should parse");
+    assert_eq!(deck.slides.len(), 1);
+    let title = deck.slides[0].nodes.iter().find(|n| n.id == "2").unwrap();
+    assert_eq!(
+        title.text.as_ref().unwrap().paragraphs[0].runs[0].text,
+        "测试标题"
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}
+
+#[test]
+fn marks_hidden_slides_without_dropping_them() {
+    let second = slide_xml().replace("<p:sld ", "<p:sld show=\"0\" ");
+    let pres = presentation_xml().replace(
+        "<p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst>",
+        "<p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/><p:sldId id=\"257\" r:id=\"rId3\"/></p:sldIdLst>",
+    );
+    let pres_rels = presentation_rels().replace(
+        "</Relationships>",
+        "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide2.xml\"/></Relationships>",
+    );
+    let second_rels = slide_rels().replace("notesSlide1.xml", "notesSlide2.xml");
+    let path = fixture_with_overrides(
+        "hidden",
+        &[
+            ("ppt/presentation.xml", pres.into_bytes()),
+            ("ppt/_rels/presentation.xml.rels", pres_rels.into_bytes()),
+            ("ppt/slides/slide2.xml", second.into_bytes()),
+            ("ppt/slides/_rels/slide2.xml.rels", second_rels.into_bytes()),
+        ],
+    );
+    let deck = read_pptx(&path).expect("two-slide fixture");
+    assert_eq!(deck.slides.len(), 2);
+    assert!(!deck.slides[0].hidden);
+    assert!(deck.slides[1].hidden);
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}
+
+#[test]
+fn applies_theme_effect_ref_and_object_defaults_to_shapes() {
+    let theme = theme_xml().replace(
+        "</a:fmtScheme>",
+        r#"    <a:effectStyleLst>
+      <a:effectStyle><a:effectLst/></a:effectStyle>
+      <a:effectStyle>
+        <a:effectLst>
+          <a:outerShdw blurRad="40000" dist="20000" dir="0">
+            <a:schemeClr val="phClr"><a:alpha val="50000"/></a:schemeClr>
+          </a:outerShdw>
+        </a:effectLst>
+      </a:effectStyle>
+    </a:effectStyleLst>
+  </a:fmtScheme>"#,
+    );
+    // 把 objectDefaults 插入到 theme 根内（themeElements 之后）
+    let theme = theme.replace(
+        "</a:theme>",
+        r#"  <a:objectDefaults>
+          <a:spDef>
+            <a:spPr>
+              <a:solidFill><a:schemeClr val="accent2"/></a:solidFill>
+              <a:ln w="25400"><a:solidFill><a:schemeClr val="accent3"/></a:solidFill></a:ln>
+              <a:effectLst><a:glow rad="63500"><a:srgbClr val="00FF00"/></a:glow></a:effectLst>
+            </a:spPr>
+          </a:spDef>
+        </a:objectDefaults>
+      </a:theme>"#,
+    );
+    let slide = slide_xml().replace(
+        "</p:spTree>",
+        r#"      <p:sp>
+        <p:nvSpPr><p:cNvPr id="20" name="RefEffect"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+        <p:style>
+          <a:lnRef idx="0"><a:schemeClr val="accent1"/></a:lnRef>
+          <a:fillRef idx="0"><a:schemeClr val="accent1"/></a:fillRef>
+          <a:effectRef idx="2"><a:schemeClr val="accent1"/></a:effectRef>
+          <a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef>
+        </p:style>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="21" name="Defaults"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="100" y="0"/><a:ext cx="100" cy="100"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        </p:spPr>
+      </p:sp>
+    </p:spTree>"#,
+    );
+    let path = fixture_with_overrides(
+        "effects",
+        &[
+            ("ppt/theme/theme1.xml", theme.into_bytes()),
+            ("ppt/slides/slide1.xml", slide.into_bytes()),
+        ],
+    );
+    let deck = read_pptx(&path).expect("effects fixture");
+    let ref_effect = deck.slides[0].nodes.iter().find(|n| n.id == "20").unwrap();
+    let shadow = ref_effect.shadow.as_ref().expect("effectRef shadow");
+    assert_eq!(shadow.color, "rgba(68, 114, 196, 0.5)");
+    assert_eq!(shadow.blur_emu, 40_000.0);
+    assert!((shadow.offset_x_emu - 20_000.0).abs() < 1e-6);
+    assert!(ref_effect.glow.is_none());
+
+    let defaults = deck.slides[0].nodes.iter().find(|n| n.id == "21").unwrap();
+    assert!(matches!(
+        defaults.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#ED7D31"
+    ));
+    assert_eq!(
+        defaults.stroke.as_ref().map(|s| s.color.as_str()),
+        Some("#A5A5A5")
+    );
+    let glow = defaults.glow.as_ref().expect("objectDefaults glow");
+    assert_eq!(glow.color, "#00FF00");
+    assert_eq!(glow.radius_emu, 63_500.0);
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
 }
 
 #[test]

@@ -85,6 +85,7 @@ const pptxDeck = ref<PptxDeck>()
 const pptxState = ref<PptxState>({ current: 1, total: 0, zoom: 1 })
 const slidesOpen = ref(false)
 const notesOpen = ref(false)
+const warningsOpen = ref(false)
 const pptxPageDraft = ref('1')
 const pptxPageFocused = ref(false)
 const docError = ref('')
@@ -97,6 +98,10 @@ const pdfPath = computed(() => (fileInfo.value?.path as string) ?? '')
 const zoomPct = computed(() => Math.round(pdfState.value.zoom * 100))
 const pptxZoomPct = computed(() => Math.round(pptxState.value.zoom * 100))
 const pptxSlides = computed(() => pptxDeck.value?.slides ?? [])
+const pptxWarnings = computed(() => pptxDeck.value?.warnings ?? [])
+const currentPptxHidden = computed(
+    () => pptxSlides.value[pptxState.value.current - 1]?.hidden === true,
+)
 const pptxNotes = computed(() => {
     const slide = pptxSlides.value[pptxState.value.current - 1]
     return slide?.notes ?? ''
@@ -262,6 +267,11 @@ const onKeydown = (event: KeyboardEvent) => {
     if (notesOpen.value) {
         event.stopPropagation()
         closeNotes()
+        return
+    }
+    if (warningsOpen.value) {
+        event.stopPropagation()
+        warningsOpen.value = false
     }
 }
 
@@ -289,6 +299,7 @@ const load = async () => {
     pptxDeck.value = undefined
     slidesOpen.value = false
     notesOpen.value = false
+    warningsOpen.value = false
     fileInfo.value = route?.query as unknown as FileInfo
 
     // PDF 直接走 PdfViewer 组件
@@ -456,6 +467,18 @@ watch(
                     {{ t('pptx.notes') }}
                 </button>
 
+                <button
+                    v-if="pptxWarnings.length"
+                    class="pv-tb-btn is-text"
+                    type="button"
+                    :aria-pressed="warningsOpen"
+                    :title="t('pptx.warnings')"
+                    @click="warningsOpen = !warningsOpen"
+                >
+                    {{ t('pptx.warnings') }}
+                    <span class="pptx-tb-count">{{ pptxWarnings.length }}</span>
+                </button>
+
                 <i class="pv-tb-sep"></i>
 
                 <button
@@ -512,6 +535,9 @@ watch(
                     />
                 </span>
                 <span class="pv-tb-info pptx-tb-total">/ {{ pptxState.total || '—' }}</span>
+                <span v-if="currentPptxHidden" class="pptx-tb-flag" :title="t('pptx.hiddenSlide')">
+                    {{ t('pptx.hiddenSlide') }}
+                </span>
                 <button
                     class="pv-tb-btn"
                     type="button"
@@ -583,13 +609,22 @@ watch(
                                 v-for="(title, index) in pptxTitles"
                                 :key="index"
                                 class="pptx-toc-item"
-                                :class="{ 'is-active': index + 1 === pptxState.current }"
+                                :class="{
+                                    'is-active': index + 1 === pptxState.current,
+                                    'is-hidden': pptxSlides[index]?.hidden,
+                                }"
                                 href="#"
                                 :title="title"
                                 @click.prevent="jumpToPptxSlide(index)"
                             >
                                 <span class="pptx-toc-num">{{ index + 1 }}</span>
                                 <span class="pptx-toc-text">{{ title }}</span>
+                                <span
+                                    v-if="pptxSlides[index]?.hidden"
+                                    class="pptx-toc-tag"
+                                >
+                                    {{ t('pptx.hiddenSlide') }}
+                                </span>
                             </a>
                         </nav>
 
@@ -606,6 +641,31 @@ watch(
                             </p>
                             <div v-else class="pptx-notes-text">{{ pptxNotes }}</div>
                         </aside>
+                        <section
+                            v-if="warningsOpen && pptxWarnings.length"
+                            class="pptx-warnings"
+                            :aria-label="t('pptx.warnings')"
+                        >
+                            <header class="pptx-warnings-head">
+                                <span>{{
+                                    t('pptx.warningsTitle', { count: pptxWarnings.length })
+                                }}</span>
+                                <button
+                                    class="pptx-warnings-close"
+                                    type="button"
+                                    :aria-label="t('header.close')"
+                                    :title="t('header.close')"
+                                    @click="warningsOpen = false"
+                                >
+                                    ×
+                                </button>
+                            </header>
+                            <ul class="pptx-warnings-list pv-scroll">
+                                <li v-for="(warning, warnIndex) in pptxWarnings" :key="warnIndex">
+                                    {{ warning }}
+                                </li>
+                            </ul>
+                        </section>
                     </div>
                 </template>
                 <Excel v-else-if="type === DocType.Excel" :data="content as Array<Sheet>" />
