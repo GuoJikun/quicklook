@@ -4,6 +4,7 @@
 
 mod color;
 mod geometry;
+mod geometry_presets;
 mod model;
 mod package;
 mod slide;

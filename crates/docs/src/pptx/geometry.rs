@@ -220,6 +220,348 @@ fn arc_path(w: f64, h: f64, start_deg: f64, end_deg: f64) -> String {
     )
 }
 
+const ANGLE_UNITS_PER_DEGREE: f64 = 60_000.0;
+const FULL_TURN_UNITS: f64 = 21_600_000.0;
+
+fn builtin_guides(w: f64, h: f64) -> HashMap<String, f64> {
+    let ss = w.min(h);
+    let cd4 = FULL_TURN_UNITS / 4.0;
+    let cd8 = FULL_TURN_UNITS / 8.0;
+    let mut guides = HashMap::with_capacity(48);
+    let entries: [(&str, f64); 44] = [
+        ("w", w),
+        ("h", h),
+        ("ss", ss),
+        ("ls", w.max(h)),
+        ("hc", w / 2.0),
+        ("vc", h / 2.0),
+        ("t", 0.0),
+        ("l", 0.0),
+        ("b", h),
+        ("r", w),
+        ("wd2", w / 2.0),
+        ("wd3", w / 3.0),
+        ("wd4", w / 4.0),
+        ("wd5", w / 5.0),
+        ("wd6", w / 6.0),
+        ("wd8", w / 8.0),
+        ("wd10", w / 10.0),
+        ("wd12", w / 12.0),
+        ("wd32", w / 32.0),
+        ("hd2", h / 2.0),
+        ("hd3", h / 3.0),
+        ("hd4", h / 4.0),
+        ("hd5", h / 5.0),
+        ("hd6", h / 6.0),
+        ("hd8", h / 8.0),
+        ("hd10", h / 10.0),
+        ("ssd2", ss / 2.0),
+        ("ssd4", ss / 4.0),
+        ("ssd6", ss / 6.0),
+        ("ssd8", ss / 8.0),
+        ("ssd16", ss / 16.0),
+        ("ssd32", ss / 32.0),
+        ("cd2", FULL_TURN_UNITS / 2.0),
+        ("cd4", cd4),
+        ("cd6", FULL_TURN_UNITS / 6.0),
+        ("cd8", cd8),
+        ("3cd4", 3.0 * cd4),
+        ("3cd8", 3.0 * cd8),
+        ("5cd8", 5.0 * cd8),
+        ("7cd8", 7.0 * cd8),
+        ("cd", FULL_TURN_UNITS),
+        ("3cd2", FULL_TURN_UNITS * 3.0 / 2.0),
+        ("cd3", FULL_TURN_UNITS / 3.0),
+        ("5cd4", 5.0 * cd4),
+    ];
+    for (name, value) in entries {
+        guides.insert(name.to_string(), value);
+    }
+    guides
+}
+
+fn resolve_token(token: &str, guides: &HashMap<String, f64>) -> Option<f64> {
+    let token = token.trim();
+    if let Ok(value) = token.parse::<f64>() {
+        return value.is_finite().then_some(value);
+    }
+    guides.get(token).copied().filter(|v| v.is_finite())
+}
+
+fn eval_formula(fmla: &str, guides: &HashMap<String, f64>) -> Option<f64> {
+    let parts: Vec<&str> = fmla.split_whitespace().collect();
+    let op = *parts.first()?;
+    let arg = |i: usize| -> Option<f64> { resolve_token(parts.get(i + 1)?, guides) };
+    let div = |num: f64, den: f64| if den == 0.0 { 0.0 } else { num / den };
+    let value = match op {
+        "val" => arg(0)?,
+        "*/" => div(arg(0)? * arg(1)?, arg(2)?),
+        "+-" => arg(0)? + arg(1)? - arg(2)?,
+        "+/" => div(arg(0)? + arg(1)?, arg(2)?),
+        "?:" => {
+            if arg(0)? > 0.0 {
+                arg(1)?
+            } else {
+                arg(2)?
+            }
+        },
+        "abs" => arg(0)?.abs(),
+        "sqrt" => arg(0)?.sqrt(),
+        "max" => arg(0)?.max(arg(1)?),
+        "min" => arg(0)?.min(arg(1)?),
+        "mod" => {
+            let a = arg(0)?;
+            let b = arg(1)?;
+            let c = arg(2)?;
+            (a * a + b * b + c * c).sqrt()
+        },
+        "pin" => {
+            let lo = arg(0)?;
+            let value = arg(1)?;
+            let hi = arg(2)?;
+            if value < lo {
+                lo
+            } else if value > hi {
+                hi
+            } else {
+                value
+            }
+        },
+        "sin" => arg(0)? * (arg(1)? / ANGLE_UNITS_PER_DEGREE).to_radians().sin(),
+        "cos" => arg(0)? * (arg(1)? / ANGLE_UNITS_PER_DEGREE).to_radians().cos(),
+        "tan" => arg(0)? * (arg(1)? / ANGLE_UNITS_PER_DEGREE).to_radians().tan(),
+        "at2" => {
+            let x = arg(0)?;
+            let y = arg(1)?;
+            y.atan2(x).to_degrees() * ANGLE_UNITS_PER_DEGREE
+        },
+        "cat2" => {
+            let a = arg(0)?;
+            let x = arg(1)?;
+            let y = arg(2)?;
+            a * y.atan2(x).cos()
+        },
+        "sat2" => {
+            let a = arg(0)?;
+            let x = arg(1)?;
+            let y = arg(2)?;
+            a * y.atan2(x).sin()
+        },
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
+fn eval_guide_list(
+    parent: Option<XmlNode<'_, '_>>,
+    guides: &mut HashMap<String, f64>,
+) -> Option<()> {
+    let Some(parent) = parent else {
+        return Some(());
+    };
+    for gd in xml::children(parent, "gd") {
+        let name = xml::attr(gd, "name")?;
+        let fmla = xml::attr(gd, "fmla")?;
+        let value = eval_formula(fmla, guides)?;
+        guides.insert(name.to_string(), value);
+    }
+    Some(())
+}
+
+/// 把 DrawingML `arcTo` 转为 SVG `A` 命令：当前点位于椭圆上的 `stAng` 处。
+fn push_arc_command(
+    out: &mut String,
+    current: &mut Option<(f64, f64)>,
+    rx_raw: f64,
+    ry_raw: f64,
+    st_ang: f64,
+    sw_ang: f64,
+) -> Option<()> {
+    let (x0, y0) = match *current {
+        Some(point) => point,
+        None => {
+            out.push_str(" M 0 0");
+            (0.0, 0.0)
+        },
+    };
+    let rx = rx_raw.abs();
+    let ry = ry_raw.abs();
+    if rx <= 1e-9 && ry <= 1e-9 {
+        return Some(());
+    }
+    let st_rad = (st_ang / ANGLE_UNITS_PER_DEGREE).to_radians();
+    let sw_deg = sw_ang / ANGLE_UNITS_PER_DEGREE;
+    if sw_deg.abs() < 1e-9 {
+        return Some(());
+    }
+    let cx = x0 - rx * st_rad.cos();
+    let cy = y0 - ry * st_rad.sin();
+    let sweep_flag = u8::from(sw_deg > 0.0);
+    if sw_deg.abs() >= 359.999 {
+        let half_rad = st_rad
+            + if sw_deg > 0.0 {
+                std::f64::consts::PI
+            } else {
+                -std::f64::consts::PI
+            };
+        let mid_x = cx + rx * half_rad.cos();
+        let mid_y = cy + ry * half_rad.sin();
+        let end_rad = st_rad + sw_deg.to_radians();
+        let end_x = cx + rx * end_rad.cos();
+        let end_y = cy + ry * end_rad.sin();
+        out.push_str(&format!(
+            " A {} {} 0 1 {} {} {} A {} {} 0 1 {} {} {}",
+            n(rx),
+            n(ry),
+            sweep_flag,
+            n(mid_x),
+            n(mid_y),
+            n(rx),
+            n(ry),
+            sweep_flag,
+            n(end_x),
+            n(end_y)
+        ));
+        *current = Some((end_x, end_y));
+        return Some(());
+    }
+    let end_rad = st_rad + sw_deg.to_radians();
+    let end_x = cx + rx * end_rad.cos();
+    let end_y = cy + ry * end_rad.sin();
+    let large_arc = u8::from(sw_deg.abs() > 180.0);
+    out.push_str(&format!(
+        " A {} {} 0 {} {} {} {}",
+        n(rx),
+        n(ry),
+        large_arc,
+        sweep_flag,
+        n(end_x),
+        n(end_y)
+    ));
+    *current = Some((end_x, end_y));
+    Some(())
+}
+
+fn eval_preset_data(data: &str, w: f64, h: f64, adj: &HashMap<String, f64>) -> Option<String> {
+    let mut guides = builtin_guides(w, h);
+    let mut out = String::new();
+    for line in data.lines() {
+        if let Some(rest) = line.strip_prefix("av:") {
+            if rest.is_empty() {
+                continue;
+            }
+            for pair in rest.split('|') {
+                let (name, fmla) = pair.split_once('=')?;
+                let value = match adj.get(name).copied() {
+                    Some(value) => value,
+                    None => eval_formula(fmla, &guides)?,
+                };
+                guides.insert(name.to_string(), value);
+            }
+        } else if let Some(rest) = line.strip_prefix("gd:") {
+            if rest.is_empty() {
+                continue;
+            }
+            for pair in rest.split('|') {
+                let (name, fmla) = pair.split_once('=')?;
+                let value = eval_formula(fmla, &guides)?;
+                guides.insert(name.to_string(), value);
+            }
+        } else if let Some(rest) = line.strip_prefix("p:") {
+            let mut parts = rest.splitn(3, ':');
+            let pw_raw = parts.next()?;
+            let ph_raw = parts.next()?;
+            let commands = parts.next()?;
+            let pw = if pw_raw.is_empty() {
+                w
+            } else {
+                pw_raw.parse::<f64>().ok()?
+            };
+            let ph = if ph_raw.is_empty() {
+                h
+            } else {
+                ph_raw.parse::<f64>().ok()?
+            };
+            let sx = if pw.abs() > f64::EPSILON { w / pw } else { 1.0 };
+            let sy = if ph.abs() > f64::EPSILON { h / ph } else { 1.0 };
+            let mut current: Option<(f64, f64)> = None;
+            let mut start: Option<(f64, f64)> = None;
+            for command in commands.split(';') {
+                let mut tokens = command.split_whitespace();
+                let op = tokens.next()?;
+                let args: Vec<&str> = tokens.collect();
+                let coord = |index: usize, scale: f64| -> Option<f64> {
+                    let token = args.get(index)?;
+                    Some(resolve_token(token, &guides)? * scale)
+                };
+                let angle = |index: usize| -> Option<f64> {
+                    let token = args.get(index)?;
+                    resolve_token(token, &guides)
+                };
+                match op {
+                    "M" => {
+                        let x = coord(0, sx)?;
+                        let y = coord(1, sy)?;
+                        out.push_str(&format!(" M {} {}", n(x), n(y)));
+                        current = Some((x, y));
+                        if start.is_none() {
+                            start = Some((x, y));
+                        }
+                    },
+                    "L" => {
+                        let x = coord(0, sx)?;
+                        let y = coord(1, sy)?;
+                        out.push_str(&format!(" L {} {}", n(x), n(y)));
+                        current = Some((x, y));
+                    },
+                    "A" => {
+                        let rx = coord(0, sx)?;
+                        let ry = coord(1, sy)?;
+                        let st_ang = angle(2)?;
+                        let sw_ang = angle(3)?;
+                        push_arc_command(&mut out, &mut current, rx, ry, st_ang, sw_ang)?;
+                    },
+                    "Q" => {
+                        let cx = coord(0, sx)?;
+                        let cy = coord(1, sy)?;
+                        let x = coord(2, sx)?;
+                        let y = coord(3, sy)?;
+                        out.push_str(&format!(" Q {} {} {} {}", n(cx), n(cy), n(x), n(y)));
+                        current = Some((x, y));
+                    },
+                    "C" => {
+                        let c1x = coord(0, sx)?;
+                        let c1y = coord(1, sy)?;
+                        let c2x = coord(2, sx)?;
+                        let c2y = coord(3, sy)?;
+                        let x = coord(4, sx)?;
+                        let y = coord(5, sy)?;
+                        out.push_str(&format!(
+                            " C {} {} {} {} {} {}",
+                            n(c1x),
+                            n(c1y),
+                            n(c2x),
+                            n(c2y),
+                            n(x),
+                            n(y)
+                        ));
+                        current = Some((x, y));
+                    },
+                    "Z" => {
+                        out.push_str(" Z");
+                        current = start;
+                    },
+                    _ => return None,
+                }
+            }
+        } else if !line.trim().is_empty() {
+            return None;
+        }
+    }
+    let out = out.trim().to_string();
+    (!out.is_empty()).then_some(out)
+}
+
 /// 常见预设几何的 SVG path；`adj` 为 `a:avLst/a:gd` 解析出的调整值（1/100000 单位）。
 pub(crate) fn preset_path(
     preset: &str,
@@ -381,48 +723,77 @@ pub(crate) fn preset_path(
         "downArrow" => polygon(&reflect_y(&swap_xy(&arrow_points(h, w, adj)), h)),
         "star5" => star(5, w, h),
         "star4" => star(4, w, h),
-        _ => return None,
+        _ => {
+            let data = super::geometry_presets::preset_data(preset)?;
+            return eval_preset_data(data, w, h, adj);
+        },
     };
     Some(path)
 }
 
-fn path_points(node: XmlNode<'_, '_>, sx: f64, sy: f64) -> Option<Vec<(f64, f64)>> {
+fn path_points(
+    node: XmlNode<'_, '_>,
+    guides: &HashMap<String, f64>,
+    sx: f64,
+    sy: f64,
+) -> Option<Vec<(f64, f64)>> {
     let mut pts = Vec::new();
     for pt in xml::children(node, "pt") {
-        let x = xml::attr_f64(pt, "x")? * sx;
-        let y = xml::attr_f64(pt, "y")? * sy;
+        let x = resolve_token(xml::attr(pt, "x")?, guides)? * sx;
+        let y = resolve_token(xml::attr(pt, "y")?, guides)? * sy;
         pts.push((x, y));
     }
     Some(pts)
 }
 
-/// `a:custGeom` → SVG path。仅支持 moveTo/lnTo/cubicBezTo/quadBezTo/close；
-/// 含 arcTo 等未支持指令时返回 None（调用方降级为矩形）。
+/// `a:custGeom` → SVG path。支持 `gdLst`/`avLst` 公式引导、guide 引用，
+/// 以及 moveTo/lnTo/arcTo/cubicBezTo/quadBezTo/close。
 pub(crate) fn custom_geometry_path(cust_geom: XmlNode<'_, '_>, w: f64, h: f64) -> Option<String> {
     let path_lst = xml::child(cust_geom, "pathLst")?;
+    let mut guides = builtin_guides(w, h);
+    eval_guide_list(xml::child(cust_geom, "avLst"), &mut guides)?;
+    eval_guide_list(xml::child(cust_geom, "gdLst"), &mut guides)?;
     let mut out = String::new();
     for path in xml::children(path_lst, "path") {
         let pw = xml::attr_f64(path, "w").unwrap_or(w);
         let ph = xml::attr_f64(path, "h").unwrap_or(h);
         let sx = if pw.abs() > f64::EPSILON { w / pw } else { 1.0 };
         let sy = if ph.abs() > f64::EPSILON { h / ph } else { 1.0 };
+        let mut current: Option<(f64, f64)> = None;
+        let mut start: Option<(f64, f64)> = None;
         for cmd in path.children().filter(|c| c.is_element()) {
             match cmd.tag_name().name() {
                 "moveTo" => {
-                    let pts = path_points(cmd, sx, sy)?;
+                    let pts = path_points(cmd, &guides, sx, sy)?;
                     let (first, rest) = pts.split_first()?;
                     out.push_str(&format!(" M {} {}", n(first.0), n(first.1)));
+                    current = Some(*first);
+                    if start.is_none() {
+                        start = Some(*first);
+                    }
                     for (x, y) in rest {
                         out.push_str(&format!(" L {} {}", n(*x), n(*y)));
+                        current = Some((*x, *y));
                     }
                 },
                 "lnTo" => {
-                    for (x, y) in path_points(cmd, sx, sy)? {
+                    for (x, y) in path_points(cmd, &guides, sx, sy)? {
                         out.push_str(&format!(" L {} {}", n(x), n(y)));
+                        current = Some((x, y));
                     }
                 },
+                "arcTo" => {
+                    let resolve_attr = |name: &str| -> Option<f64> {
+                        resolve_token(xml::attr(cmd, name)?, &guides)
+                    };
+                    let rx = resolve_attr("wR")? * sx;
+                    let ry = resolve_attr("hR")? * sy;
+                    let st_ang = resolve_attr("stAng")?;
+                    let sw_ang = resolve_attr("swAng")?;
+                    push_arc_command(&mut out, &mut current, rx, ry, st_ang, sw_ang)?;
+                },
                 "cubicBezTo" => {
-                    let pts = path_points(cmd, sx, sy)?;
+                    let pts = path_points(cmd, &guides, sx, sy)?;
                     if pts.len() < 3 {
                         return None;
                     }
@@ -437,10 +808,11 @@ pub(crate) fn custom_geometry_path(cust_geom: XmlNode<'_, '_>, w: f64, h: f64) -
                             n(chunk[2].0),
                             n(chunk[2].1)
                         ));
+                        current = Some((chunk[2].0, chunk[2].1));
                     }
                 },
                 "quadBezTo" => {
-                    let pts = path_points(cmd, sx, sy)?;
+                    let pts = path_points(cmd, &guides, sx, sy)?;
                     if pts.len() < 2 {
                         return None;
                     }
@@ -453,9 +825,13 @@ pub(crate) fn custom_geometry_path(cust_geom: XmlNode<'_, '_>, w: f64, h: f64) -
                             n(chunk[1].0),
                             n(chunk[1].1)
                         ));
+                        current = Some((chunk[1].0, chunk[1].1));
                     }
                 },
-                "close" => out.push_str(" Z"),
+                "close" => {
+                    out.push_str(" Z");
+                    current = start;
+                },
                 _ => return None,
             }
         }
@@ -571,9 +947,66 @@ mod tests {
     }
 
     #[test]
-    fn custom_geometry_with_arc_falls_back() {
-        let xml = r#"<a:custGeom xmlns:a="urn:a"><a:pathLst><a:path><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:arcTo wR="10" hR="10" stAng="0" swAng="5400000"/></a:path></a:pathLst></a:custGeom>"#;
+    fn custom_geometry_supports_arc_to_and_guides() {
+        let xml = r#"<a:custGeom xmlns:a="urn:a">
+            <a:avLst><a:gd name="adj" fmla="val 25000"/></a:avLst>
+            <a:gdLst><a:gd name="r" fmla="*/ ss adj 100000"/></a:gdLst>
+            <a:pathLst><a:path>
+                <a:moveTo><a:pt x="0" y="r"/></a:moveTo>
+                <a:arcTo wR="r" hR="r" stAng="10800000" swAng="5400000"/>
+                <a:lnTo><a:pt x="r" y="r"/></a:lnTo>
+                <a:close/>
+            </a:path></a:pathLst>
+        </a:custGeom>"#;
         let doc = roxmltree::Document::parse(xml).unwrap();
-        assert!(custom_geometry_path(doc.root_element(), 100.0, 100.0).is_none());
+        let path = custom_geometry_path(doc.root_element(), 200.0, 200.0).unwrap();
+        assert_eq!(path, "M 0 50 A 50 50 0 0 1 50 0 L 50 50 Z", "{path}");
+    }
+
+    #[test]
+    fn data_driven_presets_produce_paths() {
+        let adj = HashMap::new();
+        for preset in [
+            "heart",
+            "cloud",
+            "wedgeRectCallout",
+            "flowChartDocument",
+            "bentConnector2",
+            "leftRightArrow",
+            "star6",
+            "mathPlus",
+            "actionButtonHome",
+        ] {
+            let path = preset_path(preset, 1000.0, 500.0, &adj)
+                .unwrap_or_else(|| panic!("missing preset path: {preset}"));
+            assert!(path.starts_with('M'), "{preset}: {path}");
+        }
+        let heart = preset_path("heart", 1000.0, 500.0, &adj).unwrap();
+        assert!(heart.contains(" C "), "{heart}");
+        let cloud = preset_path("cloud", 1000.0, 500.0, &adj).unwrap();
+        assert!(cloud.contains(" A "), "{cloud}");
+        let bent = preset_path("bentConnector2", 1000.0, 500.0, &adj).unwrap();
+        assert_eq!(bent, "M 0 0 L 1000 0 L 1000 500", "{bent}");
+    }
+
+    #[test]
+    fn all_data_driven_presets_evaluate() {
+        let data = include_str!("geometry_presets.rs");
+        let adj = HashMap::new();
+        let mut count = 0usize;
+        for line in data.lines() {
+            let line = line.trim();
+            let Some(name) = line
+                .strip_suffix("\" => {")
+                .and_then(|value| value.strip_prefix('"'))
+            else {
+                continue;
+            };
+            let path = preset_path(name, 1000.0, 600.0, &adj)
+                .unwrap_or_else(|| panic!("preset did not evaluate: {name}"));
+            assert!(path.starts_with('M'), "{name}: {path}");
+            count += 1;
+        }
+        assert_eq!(count, 156);
     }
 }

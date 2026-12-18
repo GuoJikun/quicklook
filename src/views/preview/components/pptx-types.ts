@@ -27,10 +27,24 @@ export type PptxFill =
           image_size?: PptxImageSize
       }
 
+export type PptxLineCap = 'flat' | 'round' | 'square'
+export type PptxLineJoin = 'round' | 'bevel' | 'miter'
+
+export interface PptxLineEnd {
+    type: string
+    width?: string
+    length?: string
+}
+
 export interface PptxStroke {
     color: string
     width_emu: number
     dash?: string
+    cap?: PptxLineCap
+    join?: PptxLineJoin
+    miter_limit?: number
+    head?: PptxLineEnd
+    tail?: PptxLineEnd
 }
 
 export interface PptxBorders {
@@ -51,6 +65,31 @@ export interface PptxShadow {
 export interface PptxGlow {
     color: string
     radius_emu: number
+}
+
+export interface PptxInnerShadow {
+    color: string
+    blur_emu: number
+    offset_x_emu: number
+    offset_y_emu: number
+}
+
+export interface PptxSoftEdge {
+    radius_emu: number
+}
+
+export interface PptxReflection {
+    blur_emu: number
+    offset_x_emu: number
+    offset_y_emu: number
+    start_opacity: number
+    end_opacity: number
+    start_pos: number
+    end_pos: number
+    fade_dir_deg: number
+    scale_x: number
+    scale_y: number
+    alignment: string
 }
 
 export interface PptxCrop {
@@ -180,6 +219,9 @@ export interface PptxNode {
     borders?: PptxBorders
     shadow?: PptxShadow
     glow?: PptxGlow
+    inner_shadow?: PptxInnerShadow
+    soft_edge?: PptxSoftEdge
+    reflection?: PptxReflection
     preset?: string
     path?: string
     text?: PptxTextBody

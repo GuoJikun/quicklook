@@ -17,7 +17,8 @@ use super::table::{
 use super::text::{self, BodyProps, ListStyle};
 use super::theme::{
     ColorMap, FillTemplate, LineTemplate, ObjectDefaults, ResolvedEffect, Theme, parse_blip_fill,
-    parse_effect_template, parse_fill_template, parse_theme,
+    parse_effect_template, parse_fill_template, parse_line_cap, parse_line_end, parse_line_join,
+    parse_theme,
 };
 use super::xml::{self, XmlNode};
 
@@ -58,6 +59,11 @@ pub(crate) struct LineSpec {
     pub fill: Option<FillSpec>,
     pub theme_idx: Option<usize>,
     pub theme_ph: Option<ColorTemplate>,
+    pub cap: Option<String>,
+    pub join: Option<String>,
+    pub miter_limit: Option<f64>,
+    pub head: Option<Option<PptxLineEnd>>,
+    pub tail: Option<Option<PptxLineEnd>>,
 }
 
 #[derive(Debug, Clone)]
@@ -744,8 +750,14 @@ fn parse_shape_effect(
 }
 
 fn parse_line_node(node: XmlNode<'_, '_>) -> LineSpec {
+    let (join, miter_limit) = parse_line_join(node);
     let mut spec = LineSpec {
         width: xml::attr_f64(node, "w"),
+        cap: parse_line_cap(node),
+        join,
+        miter_limit,
+        head: parse_line_end(node, "headEnd"),
+        tail: parse_line_end(node, "tailEnd"),
         ..LineSpec::default()
     };
     if let Some(dash) = xml::child(node, "prstDash").and_then(|d| xml::attr(d, "val")) {
@@ -780,6 +792,11 @@ fn parse_shape_line_spec(
         let own = parse_line_node(ln);
         spec.width = own.width.or(spec.width);
         spec.dash = own.dash.or(spec.dash);
+        spec.cap = own.cap.or(spec.cap);
+        spec.join = own.join.or(spec.join);
+        spec.miter_limit = own.miter_limit.or(spec.miter_limit);
+        spec.head = own.head;
+        spec.tail = own.tail;
         if own.fill.is_some() {
             spec.fill = own.fill;
         }
@@ -908,6 +925,17 @@ fn resolve_line_template(
 ) -> Option<PptxStroke> {
     let mut width = spec.width.unwrap_or(lt.width_emu).max(0.0);
     let mut dash = spec.dash.clone().or_else(|| lt.dash.clone());
+    let cap = spec.cap.clone().or_else(|| lt.cap.clone());
+    let join = spec.join.clone().or_else(|| lt.join.clone());
+    let miter_limit = spec.miter_limit.or(lt.miter_limit);
+    let head = match &spec.head {
+        Some(value) => value.clone(),
+        None => lt.head.clone(),
+    };
+    let tail = match &spec.tail {
+        Some(value) => value.clone(),
+        None => lt.tail.clone(),
+    };
     let color = match &spec.fill {
         Some(fill_spec) => resolve_fill_spec_no_pkg(theme, map, fill_spec)
             .as_ref()
@@ -928,7 +956,16 @@ fn resolve_line_template(
     if dash.as_deref() == Some("solid") {
         dash = None;
     }
-    Some(PptxStroke { color: color?, width_emu: width, dash })
+    Some(PptxStroke {
+        color: color?,
+        width_emu: width,
+        dash,
+        cap,
+        join,
+        miter_limit,
+        head,
+        tail,
+    })
 }
 
 fn resolve_line_spec(theme: &Theme, map: &ColorMap, spec: &LineSpec) -> Option<PptxStroke> {
@@ -949,6 +986,11 @@ fn resolve_line_spec(theme: &Theme, map: &ColorMap, spec: &LineSpec) -> Option<P
         color,
         width_emu: spec.width.unwrap_or(9525.0).max(0.0),
         dash,
+        cap: spec.cap.clone(),
+        join: spec.join.clone(),
+        miter_limit: spec.miter_limit,
+        head: spec.head.as_ref().and_then(|v| v.clone()),
+        tail: spec.tail.as_ref().and_then(|v| v.clone()),
     })
 }
 
@@ -1121,6 +1163,9 @@ fn parse_sp(
         borders: None,
         shadow: effect.shadow,
         glow: effect.glow,
+        inner_shadow: effect.inner_shadow,
+        soft_edge: effect.soft_edge,
+        reflection: effect.reflection,
         preset,
         path,
         text,
@@ -1224,6 +1269,9 @@ fn parse_pic(
         borders: None,
         shadow: effect.shadow,
         glow: effect.glow,
+        inner_shadow: effect.inner_shadow,
+        soft_edge: effect.soft_edge,
+        reflection: effect.reflection,
         preset: None,
         path,
         text: None,
@@ -1453,6 +1501,9 @@ fn parse_graphic_frame(
         borders: None,
         shadow: None,
         glow: None,
+        inner_shadow: None,
+        soft_edge: None,
+        reflection: None,
         preset: None,
         path: Some(geometry::rect_path(xfrm.w.max(0.0), xfrm.h.max(0.0))),
         text: None,
@@ -1558,6 +1609,11 @@ fn resolve_style_border(raw: &RawBorder, theme: &Theme, map: &ColorMap) -> Optio
                 color,
                 width_emu: normalize_border_width(*width),
                 dash: normalize_border_dash(dash.clone()),
+                cap: None,
+                join: None,
+                miter_limit: None,
+                head: None,
+                tail: None,
             })
         },
         RawBorder::Ref { idx, ph } => {
@@ -1573,6 +1629,11 @@ fn resolve_style_border(raw: &RawBorder, theme: &Theme, map: &ColorMap) -> Optio
                 color,
                 width_emu: normalize_border_width(Some(lt.width_emu)),
                 dash: normalize_border_dash(lt.dash.clone()),
+                cap: lt.cap.clone(),
+                join: lt.join.clone(),
+                miter_limit: lt.miter_limit,
+                head: lt.head.clone(),
+                tail: lt.tail.clone(),
             })
         },
     }
@@ -2092,6 +2153,9 @@ mod tests {
                 dir_deg: 270.0,
             }),
             glow: None,
+            inner_shadow: None,
+            soft_edge: None,
+            reflection: None,
         }];
 
         let style_doc = xml::parse_doc(
@@ -2152,5 +2216,69 @@ mod tests {
         let bottom = borders.bottom.expect("bottom border");
         assert_eq!(bottom.color, "#FF0000");
         assert_eq!(bottom.width_emu, 12_700.0);
+    }
+
+    #[test]
+    fn parses_line_cap_join_and_arrow_heads() {
+        let xml = r#"<p:spPr xmlns:p="urn:p" xmlns:a="urn:a"><a:ln w="25400" cap="sq">
+            <a:solidFill><a:srgbClr val="112233"/></a:solidFill>
+            <a:prstDash val="dash"/>
+            <a:miter lim="400000"/>
+            <a:headEnd type="triangle" w="lg" len="sm"/>
+            <a:tailEnd type="none"/>
+          </a:ln></p:spPr>"#;
+        let doc = xml::parse_doc(xml, "ln").unwrap();
+        let spec = parse_shape_line_spec(Some(doc.root_element()), None).expect("line spec");
+        let stroke = resolve_line_spec(&Theme::default(), &ColorMap::default(), &spec)
+            .expect("stroke should resolve");
+        assert_eq!(stroke.color, "#112233");
+        assert_eq!(stroke.width_emu, 25_400.0);
+        assert_eq!(stroke.dash.as_deref(), Some("dash"));
+        assert_eq!(stroke.cap.as_deref(), Some("square"));
+        assert_eq!(stroke.join.as_deref(), Some("miter"));
+        assert_eq!(stroke.miter_limit, Some(4.0));
+        let head = stroke.head.expect("head arrow");
+        assert_eq!(head.kind, "triangle");
+        assert_eq!(head.width.as_deref(), Some("lg"));
+        assert_eq!(head.length.as_deref(), Some("sm"));
+        assert!(stroke.tail.is_none());
+    }
+
+    #[test]
+    fn parses_inner_shadow_soft_edge_and_reflection() {
+        let xml = r#"<p:spPr xmlns:p="urn:p" xmlns:a="urn:a">
+            <a:effectLst>
+              <a:innerShdw blurRad="25400" dist="12700" dir="5400000">
+                <a:srgbClr val="0000FF"/>
+              </a:innerShdw>
+              <a:softEdge rad="63500"/>
+              <a:reflection blurRad="12700" stA="38000" endA="300" endPos="28000" dist="5000" dir="5400000" fadeDir="5400000" sy="-100000" algn="bl"/>
+            </a:effectLst>
+          </p:spPr>"#;
+        let doc = xml::parse_doc(xml, "effectLst").unwrap();
+        let effect = parse_shape_effect(
+            Some(doc.root_element()),
+            None,
+            &Theme::default(),
+            &ColorMap::default(),
+            None,
+            false,
+        );
+        let inner = effect.inner_shadow.expect("inner shadow");
+        assert_eq!(inner.color, "#0000FF");
+        assert_eq!(inner.blur_emu, 25_400.0);
+        assert!(inner.offset_x_emu.abs() < 1e-6);
+        assert!((inner.offset_y_emu - 12_700.0).abs() < 1e-6);
+        let soft = effect.soft_edge.expect("soft edge");
+        assert_eq!(soft.radius_emu, 63_500.0);
+        let reflection = effect.reflection.expect("reflection");
+        assert_eq!(reflection.blur_emu, 12_700.0);
+        assert!((reflection.start_opacity - 0.38).abs() < 1e-9);
+        assert!((reflection.end_opacity - 0.003).abs() < 1e-9);
+        assert!((reflection.end_pos - 0.28).abs() < 1e-9);
+        assert!((reflection.offset_y_emu - 5_000.0).abs() < 1e-6);
+        assert!((reflection.scale_y + 1.0).abs() < 1e-9);
+        assert_eq!(reflection.alignment, "bl");
+        assert!((reflection.fade_dir_deg - 90.0).abs() < 1e-9);
     }
 }

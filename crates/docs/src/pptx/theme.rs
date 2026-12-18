@@ -6,8 +6,8 @@ use quicklook_error::Result;
 
 use super::color::{self, ColorTemplate, parse_color_template};
 use super::model::{
-    PptxBlipEffects, PptxCrop, PptxFill, PptxGlow, PptxGradientStop, PptxShadow, PptxStretch,
-    PptxTile,
+    PptxBlipEffects, PptxCrop, PptxFill, PptxGlow, PptxGradientStop, PptxInnerShadow, PptxLineEnd,
+    PptxReflection, PptxShadow, PptxSoftEdge, PptxStretch, PptxTile,
 };
 use super::xml::{self, XmlNode};
 
@@ -235,6 +235,61 @@ pub(crate) struct LineTemplate {
     pub width_emu: f64,
     pub fill: FillTemplate,
     pub dash: Option<String>,
+    pub cap: Option<String>,
+    pub join: Option<String>,
+    pub miter_limit: Option<f64>,
+    pub head: Option<PptxLineEnd>,
+    pub tail: Option<PptxLineEnd>,
+}
+
+/// 解析 `a:headEnd` / `a:tailEnd`；外层 `Some` 表示节点存在，内层 `None` 表示显式 `none`。
+pub(crate) fn parse_line_end(node: XmlNode<'_, '_>, local: &str) -> Option<Option<PptxLineEnd>> {
+    let end = xml::child(node, local)?;
+    let kind = xml::attr(end, "type")
+        .map(str::trim)
+        .unwrap_or("none")
+        .to_string();
+    if kind.is_empty() || kind.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    Some(Some(PptxLineEnd {
+        kind,
+        width: xml::attr(end, "w")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+        length: xml::attr(end, "len")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+    }))
+}
+
+pub(crate) fn parse_line_cap(node: XmlNode<'_, '_>) -> Option<String> {
+    match xml::attr(node, "cap").map(str::trim) {
+        Some("rnd") => Some("round".to_string()),
+        Some("sq") => Some("square".to_string()),
+        Some("flat") => Some("flat".to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_line_join(node: XmlNode<'_, '_>) -> (Option<String>, Option<f64>) {
+    for child in node.children().filter(|c| c.is_element()) {
+        match child.tag_name().name() {
+            "round" => return (Some("round".to_string()), None),
+            "bevel" => return (Some("bevel".to_string()), None),
+            "miter" => {
+                let limit = xml::attr_f64(child, "lim")
+                    .map(|v| v / 100_000.0)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(8.0);
+                return (Some("miter".to_string()), Some(limit));
+            },
+            _ => {},
+        }
+    }
+    (None, None)
 }
 
 /// 主题效果模板中的阴影（`outerShdw` / `prstShdw`）。
@@ -253,11 +308,34 @@ pub(crate) struct GlowTemplate {
     pub radius_emu: f64,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct SoftEdgeTemplate {
+    pub radius_emu: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ReflectionTemplate {
+    pub blur_emu: f64,
+    pub dist_emu: f64,
+    pub dir_deg: f64,
+    pub start_opacity: f64,
+    pub end_opacity: f64,
+    pub start_pos: f64,
+    pub end_pos: f64,
+    pub fade_dir_deg: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub alignment: String,
+}
+
 /// 效果列表模板（`effectLst` / `effectStyleLst/effectStyle`）。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EffectTemplate {
     pub shadow: Option<ShadowTemplate>,
     pub glow: Option<GlowTemplate>,
+    pub inner_shadow: Option<ShadowTemplate>,
+    pub soft_edge: Option<SoftEdgeTemplate>,
+    pub reflection: Option<ReflectionTemplate>,
 }
 
 /// 已解析为 CSS 颜色与 EMU 尺寸的效果。
@@ -265,6 +343,9 @@ pub(crate) struct EffectTemplate {
 pub(crate) struct ResolvedEffect {
     pub shadow: Option<PptxShadow>,
     pub glow: Option<PptxGlow>,
+    pub inner_shadow: Option<PptxInnerShadow>,
+    pub soft_edge: Option<PptxSoftEdge>,
+    pub reflection: Option<PptxReflection>,
 }
 
 impl EffectTemplate {
@@ -290,7 +371,45 @@ impl EffectTemplate {
                 .and_then(|ct| theme.resolve_color_template_for(ct, map, ph))?;
             Some(PptxGlow { color, radius_emu: tpl.radius_emu })
         });
-        ResolvedEffect { shadow, glow }
+        let inner_shadow = self.inner_shadow.as_ref().and_then(|tpl| {
+            let color = tpl
+                .color
+                .as_ref()
+                .and_then(|ct| theme.resolve_color_template_for(ct, map, ph))?;
+            let rad = tpl.dir_deg.to_radians();
+            Some(PptxInnerShadow {
+                color,
+                blur_emu: tpl.blur_emu,
+                offset_x_emu: tpl.dist_emu * rad.cos(),
+                offset_y_emu: tpl.dist_emu * rad.sin(),
+            })
+        });
+        let soft_edge = self.soft_edge.as_ref().and_then(|tpl| {
+            (tpl.radius_emu > 0.0).then_some(PptxSoftEdge { radius_emu: tpl.radius_emu })
+        });
+        let reflection = self.reflection.as_ref().map(|tpl| {
+            let rad = tpl.dir_deg.to_radians();
+            PptxReflection {
+                blur_emu: tpl.blur_emu,
+                offset_x_emu: tpl.dist_emu * rad.cos(),
+                offset_y_emu: tpl.dist_emu * rad.sin(),
+                start_opacity: tpl.start_opacity,
+                end_opacity: tpl.end_opacity,
+                start_pos: tpl.start_pos,
+                end_pos: tpl.end_pos,
+                fade_dir_deg: tpl.fade_dir_deg,
+                scale_x: tpl.scale_x,
+                scale_y: tpl.scale_y,
+                alignment: tpl.alignment.clone(),
+            }
+        });
+        ResolvedEffect {
+            shadow,
+            glow,
+            inner_shadow,
+            soft_edge,
+            reflection,
+        }
     }
 }
 
@@ -349,6 +468,27 @@ fn parse_shadow_template(node: XmlNode<'_, '_>) -> ShadowTemplate {
     }
 }
 
+fn parse_reflection_template(node: XmlNode<'_, '_>) -> ReflectionTemplate {
+    let alignment = xml::attr(node, "algn")
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("bl")
+        .to_string();
+    ReflectionTemplate {
+        blur_emu: xml::attr_f64(node, "blurRad").unwrap_or(0.0).max(0.0),
+        dist_emu: xml::attr_f64(node, "dist").unwrap_or(0.0).max(0.0),
+        dir_deg: xml::attr_f64(node, "dir").unwrap_or(0.0) / 60_000.0,
+        start_opacity: xml::attr_pct(node, "stA").unwrap_or(0.5).clamp(0.0, 1.0),
+        end_opacity: xml::attr_pct(node, "endA").unwrap_or(0.0).clamp(0.0, 1.0),
+        start_pos: xml::attr_pct(node, "stPos").unwrap_or(0.0).clamp(0.0, 1.0),
+        end_pos: xml::attr_pct(node, "endPos").unwrap_or(1.0).clamp(0.0, 1.0),
+        fade_dir_deg: xml::attr_f64(node, "fadeDir").unwrap_or(5_400_000.0) / 60_000.0,
+        scale_x: xml::attr_pct(node, "sx").unwrap_or(1.0),
+        scale_y: xml::attr_pct(node, "sy").unwrap_or(-1.0),
+        alignment,
+    }
+}
+
 /// 解析 `a:effectLst`（形状本地效果或主题 `effectStyleLst` 条目内效果）。
 pub(crate) fn parse_effect_template(effect_lst: XmlNode<'_, '_>) -> EffectTemplate {
     let mut tpl = EffectTemplate::default();
@@ -357,11 +497,22 @@ pub(crate) fn parse_effect_template(effect_lst: XmlNode<'_, '_>) -> EffectTempla
             "outerShdw" | "prstShdw" if tpl.shadow.is_none() => {
                 tpl.shadow = Some(parse_shadow_template(child));
             },
+            "innerShdw" if tpl.inner_shadow.is_none() => {
+                tpl.inner_shadow = Some(parse_shadow_template(child));
+            },
             "glow" if tpl.glow.is_none() => {
                 tpl.glow = Some(GlowTemplate {
                     color: xml::first_element_child(child).and_then(parse_color_template),
                     radius_emu: xml::attr_f64(child, "rad").unwrap_or(0.0).max(0.0),
                 });
+            },
+            "softEdge" if tpl.soft_edge.is_none() => {
+                tpl.soft_edge = Some(SoftEdgeTemplate {
+                    radius_emu: xml::attr_f64(child, "rad").unwrap_or(0.0).max(0.0),
+                });
+            },
+            "reflection" if tpl.reflection.is_none() => {
+                tpl.reflection = Some(parse_reflection_template(child));
             },
             _ => {},
         }
@@ -577,7 +728,17 @@ pub(crate) fn parse_line_template(node: XmlNode<'_, '_>) -> Option<LineTemplate>
         Some(c) => parse_fill_template(c)?,
         None => FillTemplate::None,
     };
-    Some(LineTemplate { width_emu, fill, dash })
+    let (join, miter_limit) = parse_line_join(node);
+    Some(LineTemplate {
+        width_emu,
+        fill,
+        dash,
+        cap: parse_line_cap(node),
+        join,
+        miter_limit,
+        head: parse_line_end(node, "headEnd").flatten(),
+        tail: parse_line_end(node, "tailEnd").flatten(),
+    })
 }
 
 fn font_typeface(font_node: XmlNode<'_, '_>, local: &str) -> Option<String> {

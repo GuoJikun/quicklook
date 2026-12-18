@@ -12,6 +12,7 @@ import type {
     PptxBorders,
     PptxCrop,
     PptxImageSize,
+    PptxLineEnd,
     PptxState,
     PptxStretch,
     PptxStroke,
@@ -96,11 +97,41 @@ interface ImagePatternDef {
     style?: Record<string, string>
 }
 
+interface MarkerDef {
+    id: string
+    kind: string
+    color: string
+    markerWidth: number
+    markerHeight: number
+    refX: number
+}
+
+interface MaskDef {
+    id: string
+    x: number
+    y: number
+    w: number
+    h: number
+    fill: string
+}
+
+interface InnerShadowFilterDef {
+    id: string
+    color: string
+    opacity: number
+    dx: number
+    dy: number
+    blur: number
+}
+
 interface RenderDefs {
     gradients: GradientDef[]
     patterns: PatternDef[]
     imagePatterns: ImagePatternDef[]
     clips: ClipDef[]
+    markers: MarkerDef[]
+    masks: MaskDef[]
+    filters: InnerShadowFilterDef[]
 }
 
 interface RenderImage {
@@ -122,6 +153,17 @@ interface RenderStroke {
     color: string
     width: number
     dasharray?: string
+    cap?: 'butt' | 'round' | 'square'
+    join?: 'round' | 'bevel' | 'miter'
+    miterLimit?: number
+    markerStart?: string
+    markerEnd?: string
+}
+
+interface RenderReflection {
+    maskId: string
+    transform: string
+    style?: Record<string, string>
 }
 
 interface RenderBorderLine {
@@ -164,6 +206,8 @@ interface RenderedNode {
     borderLines: RenderBorderLine[]
     image?: RenderImage
     imageTile?: RenderImageTile
+    innerShadowFilter?: string
+    reflection?: RenderReflection
     strokeBox?: RenderStroke
     text?: RenderText
     textTransform?: string
@@ -524,15 +568,52 @@ const DASH_FACTORS: Record<string, number[]> = {
     sysDashDotDot: [3, 1, 1, 1, 1, 1],
 }
 
-const buildStroke = (stroke: PptxStroke): RenderStroke => {
+const lineEndSizeFactor = (value: string | undefined, fallback: number): number => {
+    switch ((value || '').trim().toLowerCase()) {
+        case 'sm':
+            return Math.max(1, fallback * 0.65)
+        case 'lg':
+            return fallback * 1.5
+        default:
+            return fallback
+    }
+}
+
+const buildStroke = (stroke: PptxStroke, key?: string, defs?: RenderDefs): RenderStroke => {
     const width = Math.max(1, stroke.width_emu || 9525)
+    const color = stroke.color || '#000000'
     const dash = stroke.dash?.trim()
     let dasharray: string | undefined
     if (dash && dash !== 'solid' && dash !== 'none') {
         const factors = DASH_FACTORS[dash] ?? [4, 3]
         dasharray = factors.map(factor => (factor * width).toFixed(0)).join(' ')
     }
-    return { color: stroke.color || '#000000', width, dasharray }
+    const addMarker = (end: PptxLineEnd | undefined, suffix: string): string | undefined => {
+        if (!end || !defs || !key) return undefined
+        const kind = (end.type || '').trim().toLowerCase()
+        if (!kind || kind === 'none') return undefined
+        const id = `${key}-${suffix}`
+        const centered = kind === 'diamond' || kind === 'oval'
+        defs.markers.push({
+            id,
+            kind,
+            color,
+            markerWidth: lineEndSizeFactor(end.length, 4),
+            markerHeight: lineEndSizeFactor(end.width, 4),
+            refX: centered ? 5 : 10,
+        })
+        return id
+    }
+    return {
+        color,
+        width,
+        dasharray,
+        cap: stroke.cap === 'flat' ? 'butt' : stroke.cap,
+        join: stroke.join,
+        miterLimit: stroke.miter_limit,
+        markerStart: addMarker(stroke.head, 'head'),
+        markerEnd: addMarker(stroke.tail, 'tail'),
+    }
 }
 
 const buildBorderLines = (
@@ -850,6 +931,116 @@ const buildImageLayout = (
     }
 }
 
+const splitColorAlpha = (color: string): { color: string; opacity: number } => {
+    const match =
+        /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(color.trim())
+    if (!match) return { color, opacity: 1 }
+    const alpha = match[4] === undefined ? 1 : clamp01(Number(match[4]))
+    return { color: `rgb(${match[1]}, ${match[2]}, ${match[3]})`, opacity: alpha }
+}
+
+const reflectionAnchor = (alignment: string, w: number, h: number): [number, number] => {
+    switch ((alignment || 'bl').trim().toLowerCase()) {
+        case 'tl':
+            return [0, 0]
+        case 't':
+            return [w / 2, 0]
+        case 'tr':
+            return [w, 0]
+        case 'l':
+            return [0, h / 2]
+        case 'ctr':
+            return [w / 2, h / 2]
+        case 'r':
+            return [w, h / 2]
+        case 'b':
+            return [w / 2, h]
+        case 'br':
+            return [w, h]
+        default:
+            return [0, h]
+    }
+}
+
+const buildReflection = (
+    node: PptxNode,
+    key: string,
+    w: number,
+    h: number,
+    defs: RenderDefs,
+): RenderReflection | undefined => {
+    const reflection = node.reflection
+    if (!reflection) return undefined
+    const sx = Number.isFinite(reflection.scale_x) ? reflection.scale_x : 1
+    const sy = Number.isFinite(reflection.scale_y) ? reflection.scale_y : -1
+    const offsetX = Number.isFinite(reflection.offset_x_emu) ? reflection.offset_x_emu : 0
+    const offsetY = Number.isFinite(reflection.offset_y_emu) ? reflection.offset_y_emu : 0
+    const [ax, ay] = reflectionAnchor(reflection.alignment, w, h)
+    const tx = ax + offsetX
+    const ty = ay + offsetY
+    const transform = `translate(${tx} ${ty}) scale(${sx} ${sy}) translate(${-ax} ${-ay})`
+    const mapPoint = (x: number, y: number): [number, number] => [
+        tx + (x - ax) * sx,
+        ty + (y - ay) * sy,
+    ]
+    const corners = [
+        mapPoint(0, 0),
+        mapPoint(w, 0),
+        mapPoint(w, h),
+        mapPoint(0, h),
+    ]
+    const minX = Math.min(...corners.map(point => point[0]))
+    const maxX = Math.max(...corners.map(point => point[0]))
+    const minY = Math.min(...corners.map(point => point[1]))
+    const maxY = Math.max(...corners.map(point => point[1]))
+    const maskW = Math.max(1, maxX - minX)
+    const maskH = Math.max(1, maxY - minY)
+
+    const fadeRad = ((reflection.fade_dir_deg || 90) * Math.PI) / 180
+    const dx = Math.cos(fadeRad)
+    const dy = Math.sin(fadeRad)
+    const gradientId = `${key}-reflgrad`
+    const startPos = clamp01(reflection.start_pos)
+    let endPos = clamp01(reflection.end_pos)
+    if (endPos <= startPos) endPos = Math.min(1, startPos + 0.001)
+    defs.gradients.push({
+        id: gradientId,
+        kind: 'linear',
+        x1: 0.5 - 0.5 * dx,
+        y1: 0.5 - 0.5 * dy,
+        x2: 0.5 + 0.5 * dx,
+        y2: 0.5 + 0.5 * dy,
+        cx: 0.5,
+        cy: 0.5,
+        r: 0.5,
+        stops: [
+            {
+                offset: `${startPos * 100}%`,
+                color: `rgba(255, 255, 255, ${clamp01(reflection.start_opacity)})`,
+            },
+            {
+                offset: `${endPos * 100}%`,
+                color: `rgba(255, 255, 255, ${clamp01(reflection.end_opacity)})`,
+            },
+        ],
+    })
+    const maskId = `${key}-reflmask`
+    defs.masks.push({
+        id: maskId,
+        x: minX,
+        y: minY,
+        w: maskW,
+        h: maskH,
+        fill: `url(#${gradientId})`,
+    })
+    const blur = reflection.blur_emu > 0 ? reflection.blur_emu / 2 : 0
+    return {
+        maskId,
+        transform,
+        style: blur > 0 ? { filter: `blur(${blur}px)` } : undefined,
+    }
+}
+
 const buildRenderedNode = (
     node: PptxNode,
     index: number,
@@ -911,7 +1102,7 @@ const buildRenderedNode = (
         }
     }
 
-    const stroke = node.stroke ? buildStroke(node.stroke) : undefined
+    const stroke = node.stroke ? buildStroke(node.stroke, `${key}-stroke`, defs) : undefined
     // 相邻同色形状共边时 SVG 抗锯齿会漏出背景细缝；给无描边的纯色形状加一圈同色细描边遮住接缝。
     const pathStroke =
         stroke ??
@@ -920,6 +1111,9 @@ const buildRenderedNode = (
             : undefined)
     // 发光以零偏移阴影近似（CSS drop-shadow 无扩散半径）；与阴影同时存在时按顺序串联。
     const filters: string[] = []
+    if (node.soft_edge && node.soft_edge.radius_emu > 0) {
+        filters.push(`blur(${node.soft_edge.radius_emu / 2}px)`)
+    }
     if (node.glow) {
         filters.push(`drop-shadow(0 0 ${node.glow.radius_emu}px ${node.glow.color})`)
     }
@@ -929,6 +1123,20 @@ const buildRenderedNode = (
         )
     }
     const shadowStyle = filters.length > 0 ? { filter: filters.join(' ') } : undefined
+    let innerShadowFilter: string | undefined
+    if (node.inner_shadow) {
+        const filterId = `${key}-innershadow`
+        const flood = splitColorAlpha(node.inner_shadow.color)
+        defs.filters.push({
+            id: filterId,
+            color: flood.color,
+            opacity: flood.opacity,
+            dx: node.inner_shadow.offset_x_emu,
+            dy: node.inner_shadow.offset_y_emu,
+            blur: Math.max(0.01, node.inner_shadow.blur_emu / 2),
+        })
+        innerShadowFilter = filterId
+    }
     let image: RenderImage | undefined
     let imageTile: RenderImageTile | undefined
     let label: string | undefined
@@ -953,19 +1161,22 @@ const buildRenderedNode = (
                     imageSize: node.image_size,
                 },
                 defs,
-                shadowStyle,
             )
             if (layout.image) {
                 defs.clips.push({ id: clipId, rect: { x: 0, y: 0, w, h } })
                 image = layout.image
             } else if (layout.patternPaint) {
-                imageTile = { paint: layout.patternPaint, style: shadowStyle }
+                imageTile = { paint: layout.patternPaint }
             }
         } else {
             kind = 'unsupported'
             label = node.label || 'image'
         }
     }
+    const reflection =
+        kind === 'unsupported'
+            ? undefined
+            : buildReflection(node, `${key}-refl`, w, h, defs)
 
     if (kind === 'unsupported') {
         label = label ?? node.label ?? 'graphic'
@@ -992,6 +1203,8 @@ const buildRenderedNode = (
         borderLines: buildBorderLines(node.borders, w, h),
         image,
         imageTile,
+        innerShadowFilter,
+        reflection,
         strokeBox: kind === 'picture' ? stroke : undefined,
         text: node.text ? buildText(node.text, w, h) : undefined,
         textTransform,
@@ -1004,7 +1217,15 @@ const buildRenderedNode = (
 }
 
 const renderSlide = computed(() => {
-    const defs: RenderDefs = { gradients: [], patterns: [], imagePatterns: [], clips: [] }
+    const defs: RenderDefs = {
+        gradients: [],
+        patterns: [],
+        imagePatterns: [],
+        clips: [],
+        markers: [],
+        masks: [],
+        filters: [],
+    }
     const width = slideWidth.value
     const height = slideHeight.value
     const patternSize = Math.max(12700, Math.min(width, height) / 160)
@@ -1276,6 +1497,109 @@ defineExpose({
                                 :height="clip.rect.h"
                             />
                         </clipPath>
+                        <marker
+                            v-for="marker in renderSlide.defs.markers"
+                            :key="marker.id"
+                            :id="marker.id"
+                            markerUnits="strokeWidth"
+                            :markerWidth="marker.markerWidth"
+                            :markerHeight="marker.markerHeight"
+                            :refX="marker.refX"
+                            refY="5"
+                            orient="auto-start-reverse"
+                            viewBox="0 0 10 10"
+                            preserveAspectRatio="none"
+                        >
+                            <path
+                                v-if="marker.kind === 'triangle'"
+                                d="M 0 0 L 10 5 L 0 10 Z"
+                                :fill="marker.color"
+                            />
+                            <path
+                                v-else-if="marker.kind === 'stealth'"
+                                d="M 0 0 L 10 5 L 0 10 L 3.5 5 Z"
+                                :fill="marker.color"
+                            />
+                            <path
+                                v-else-if="marker.kind === 'diamond'"
+                                d="M 0 5 L 5 0 L 10 5 L 5 10 Z"
+                                :fill="marker.color"
+                            />
+                            <circle
+                                v-else-if="marker.kind === 'oval'"
+                                cx="5"
+                                cy="5"
+                                r="5"
+                                :fill="marker.color"
+                            />
+                            <path
+                                v-else
+                                d="M 0 0 L 10 5 L 0 10"
+                                fill="none"
+                                :stroke="marker.color"
+                                stroke-width="1.8"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </marker>
+                        <mask
+                            v-for="mask in renderSlide.defs.masks"
+                            :key="mask.id"
+                            :id="mask.id"
+                            maskUnits="userSpaceOnUse"
+                            :x="mask.x"
+                            :y="mask.y"
+                            :width="mask.w"
+                            :height="mask.h"
+                        >
+                            <rect
+                                :x="mask.x"
+                                :y="mask.y"
+                                :width="mask.w"
+                                :height="mask.h"
+                                :fill="mask.fill"
+                            />
+                        </mask>
+                        <filter
+                            v-for="shadowFilter in renderSlide.defs.filters"
+                            :key="shadowFilter.id"
+                            :id="shadowFilter.id"
+                            x="-20%"
+                            y="-20%"
+                            width="140%"
+                            height="140%"
+                        >
+                            <feComponentTransfer in="SourceAlpha" result="inv">
+                                <feFuncA type="table" tableValues="1 0" />
+                            </feComponentTransfer>
+                            <feOffset
+                                in="inv"
+                                :dx="shadowFilter.dx"
+                                :dy="shadowFilter.dy"
+                                result="off"
+                            />
+                            <feGaussianBlur
+                                in="off"
+                                :stdDeviation="shadowFilter.blur"
+                                result="blur"
+                            />
+                            <feFlood
+                                :flood-color="shadowFilter.color"
+                                :flood-opacity="shadowFilter.opacity"
+                                result="color"
+                            />
+                            <feComposite in="color" in2="blur" operator="in" result="shadow" />
+                            <feComposite
+                                in="shadow"
+                                in2="SourceAlpha"
+                                operator="in"
+                                result="clipped"
+                            />
+                            <feMerge>
+                                <feMergeNode in="SourceGraphic" />
+                                <feMergeNode in="clipped" />
+                            </feMerge>
+                        </filter>
                     </defs>
 
                     <rect
@@ -1307,6 +1631,36 @@ defineExpose({
 
                     <g v-for="node in renderSlide.nodes" :key="node.key" :transform="node.transform">
                         <template v-if="node.kind === 'shape'">
+                            <g
+                                v-if="node.reflection"
+                                :mask="`url(#${node.reflection.maskId})`"
+                                :style="node.reflection.style"
+                            >
+                                <g :transform="node.reflection.transform">
+                                    <image
+                                        v-if="node.fillImage"
+                                        :href="node.fillImage.href"
+                                        :x="node.fillImage.x"
+                                        :y="node.fillImage.y"
+                                        :width="node.fillImage.w"
+                                        :height="node.fillImage.h"
+                                        preserveAspectRatio="none"
+                                        :clip-path="`url(#${node.fillImage.clipId})`"
+                                        :style="node.fillImage.style"
+                                    />
+                                    <path
+                                        v-if="node.path"
+                                        :d="node.path"
+                                        :fill="node.fillImage ? 'none' : node.fillPaint"
+                                        :stroke="node.pathStroke?.color"
+                                        :stroke-width="node.pathStroke?.width"
+                                        :stroke-dasharray="node.pathStroke?.dasharray"
+                                        :stroke-linejoin="node.pathStroke?.join ?? 'round'"
+                                        :stroke-linecap="node.pathStroke?.cap ?? 'round'"
+                                        :stroke-miterlimit="node.pathStroke?.miterLimit"
+                                    />
+                                </g>
+                            </g>
                             <image
                                 v-if="node.fillImage"
                                 :href="node.fillImage.href"
@@ -1318,17 +1672,33 @@ defineExpose({
                                 :clip-path="`url(#${node.fillImage.clipId})`"
                                 :style="node.fillImage.style"
                             />
-                            <path
-                                v-if="node.path"
-                                :d="node.path"
-                                :fill="node.fillImage ? 'none' : node.fillPaint"
-                                :stroke="node.pathStroke?.color"
-                                :stroke-width="node.pathStroke?.width"
-                                :stroke-dasharray="node.pathStroke?.dasharray"
-                                :style="node.shadowStyle"
-                                stroke-linejoin="round"
-                                stroke-linecap="round"
-                            />
+                            <g v-if="node.path" :style="node.shadowStyle">
+                                <path
+                                    :d="node.path"
+                                    :fill="node.fillImage ? 'none' : node.fillPaint"
+                                    :stroke="node.pathStroke?.color"
+                                    :stroke-width="node.pathStroke?.width"
+                                    :stroke-dasharray="node.pathStroke?.dasharray"
+                                    :stroke-linejoin="node.pathStroke?.join ?? 'round'"
+                                    :stroke-linecap="node.pathStroke?.cap ?? 'round'"
+                                    :stroke-miterlimit="node.pathStroke?.miterLimit"
+                                    :marker-start="
+                                        node.pathStroke?.markerStart
+                                            ? `url(#${node.pathStroke.markerStart})`
+                                            : undefined
+                                    "
+                                    :marker-end="
+                                        node.pathStroke?.markerEnd
+                                            ? `url(#${node.pathStroke.markerEnd})`
+                                            : undefined
+                                    "
+                                    :filter="
+                                        node.innerShadowFilter
+                                            ? `url(#${node.innerShadowFilter})`
+                                            : undefined
+                                    "
+                                />
+                            </g>
                             <line
                                 v-for="(line, lineIndex) in node.borderLines"
                                 :key="lineIndex"
@@ -1339,31 +1709,67 @@ defineExpose({
                                 :stroke="line.stroke.color"
                                 :stroke-width="line.stroke.width"
                                 :stroke-dasharray="line.stroke.dasharray"
-                                stroke-linecap="butt"
+                                :stroke-linecap="line.stroke.cap ?? 'butt'"
+                                :stroke-linejoin="line.stroke.join"
+                                :stroke-miterlimit="line.stroke.miterLimit"
                             />
                         </template>
 
                         <template v-else-if="node.kind === 'picture'">
-                            <image
-                                v-if="node.image"
-                                :href="node.image.href"
-                                :x="node.image.x"
-                                :y="node.image.y"
-                                :width="node.image.w"
-                                :height="node.image.h"
-                                preserveAspectRatio="none"
-                                :clip-path="`url(#${node.image.clipId})`"
-                                :style="node.image.style"
-                            />
-                            <rect
-                                v-else-if="node.imageTile"
-                                x="0"
-                                y="0"
-                                :width="node.w"
-                                :height="node.h"
-                                :fill="node.imageTile.paint"
-                                :style="node.imageTile.style"
-                            />
+                            <g
+                                v-if="node.reflection && (node.image || node.imageTile)"
+                                :mask="`url(#${node.reflection.maskId})`"
+                                :style="node.reflection.style"
+                            >
+                                <g :transform="node.reflection.transform">
+                                    <g v-if="node.image" :style="node.image.style">
+                                        <image
+                                            :href="node.image.href"
+                                            :x="node.image.x"
+                                            :y="node.image.y"
+                                            :width="node.image.w"
+                                            :height="node.image.h"
+                                            preserveAspectRatio="none"
+                                            :clip-path="`url(#${node.image.clipId})`"
+                                        />
+                                    </g>
+                                    <rect
+                                        v-else-if="node.imageTile"
+                                        x="0"
+                                        y="0"
+                                        :width="node.w"
+                                        :height="node.h"
+                                        :fill="node.imageTile.paint"
+                                    />
+                                </g>
+                            </g>
+                            <g v-if="node.image || node.imageTile" :style="node.shadowStyle">
+                                <g v-if="node.image" :style="node.image.style">
+                                    <image
+                                        :href="node.image.href"
+                                        :x="node.image.x"
+                                        :y="node.image.y"
+                                        :width="node.image.w"
+                                        :height="node.image.h"
+                                        preserveAspectRatio="none"
+                                        :clip-path="`url(#${node.image.clipId})`"
+                                        :filter="
+                                            node.innerShadowFilter
+                                                ? `url(#${node.innerShadowFilter})`
+                                                : undefined
+                                        "
+                                    />
+                                </g>
+                                <rect
+                                    v-else-if="node.imageTile"
+                                    x="0"
+                                    y="0"
+                                    :width="node.w"
+                                    :height="node.h"
+                                    :fill="node.imageTile.paint"
+                                    :style="node.imageTile.style"
+                                />
+                            </g>
                             <rect
                                 v-if="node.strokeBox"
                                 x="0"
@@ -1374,6 +1780,19 @@ defineExpose({
                                 :stroke="node.strokeBox.color"
                                 :stroke-width="node.strokeBox.width"
                                 :stroke-dasharray="node.strokeBox.dasharray"
+                                :stroke-linecap="node.strokeBox.cap"
+                                :stroke-linejoin="node.strokeBox.join"
+                                :stroke-miterlimit="node.strokeBox.miterLimit"
+                                :marker-start="
+                                    node.strokeBox.markerStart
+                                        ? `url(#${node.strokeBox.markerStart})`
+                                        : undefined
+                                "
+                                :marker-end="
+                                    node.strokeBox.markerEnd
+                                        ? `url(#${node.strokeBox.markerEnd})`
+                                        : undefined
+                                "
                             />
                         </template>
 

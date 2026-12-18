@@ -55,6 +55,12 @@ pub struct PptxNode {
     /// 形状发光（`a:glow`，来自本地 `effectLst` 或主题 `effectStyleLst`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glow: Option<PptxGlow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inner_shadow: Option<PptxInnerShadow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soft_edge: Option<PptxSoftEdge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reflection: Option<PptxReflection>,
     /// 预设几何名称（自定义几何为 None）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
@@ -104,6 +110,9 @@ impl PptxNode {
             borders: None,
             shadow: None,
             glow: None,
+            inner_shadow: None,
+            soft_edge: None,
+            reflection: None,
             preset: None,
             path: None,
             text: None,
@@ -171,6 +180,27 @@ pub struct PptxStroke {
     pub width_emu: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miter_limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<PptxLineEnd>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail: Option<PptxLineEnd>,
+}
+
+/// 线端箭头（`a:headEnd` / `a:tailEnd`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxLineEnd {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<String>,
 }
 
 /// 四边独立描边；缺失的一侧表示该边无描边。
@@ -202,6 +232,37 @@ pub struct PptxGlow {
     /// CSS 颜色（可含 alpha）
     pub color: String,
     pub radius_emu: f64,
+}
+
+/// 形状内阴影（`a:innerShdw`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxInnerShadow {
+    pub color: String,
+    pub blur_emu: f64,
+    pub offset_x_emu: f64,
+    pub offset_y_emu: f64,
+}
+
+/// 柔化边缘（`a:softEdge`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxSoftEdge {
+    pub radius_emu: f64,
+}
+
+/// 倒影（`a:reflection`）。
+#[derive(Debug, Clone, Serialize)]
+pub struct PptxReflection {
+    pub blur_emu: f64,
+    pub offset_x_emu: f64,
+    pub offset_y_emu: f64,
+    pub start_opacity: f64,
+    pub end_opacity: f64,
+    pub start_pos: f64,
+    pub end_pos: f64,
+    pub fade_dir_deg: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub alignment: String,
 }
 
 impl PptxBorders {
