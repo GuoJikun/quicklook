@@ -3,15 +3,20 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import type {
+    PptxBlipEffects,
     PptxDeck,
     PptxFill,
     PptxNode,
     PptxParagraph,
     PptxRun,
     PptxBorders,
+    PptxCrop,
+    PptxImageSize,
     PptxState,
+    PptxStretch,
     PptxStroke,
     PptxTextBody,
+    PptxTile,
 } from './pptx-types'
 
 defineOptions({
@@ -76,9 +81,25 @@ interface ClipDef {
     rect?: { x: number; y: number; w: number; h: number }
 }
 
+interface ImagePatternDef {
+    id: string
+    href: string
+    x: number
+    y: number
+    tileW: number
+    tileH: number
+    imageX: number
+    imageY: number
+    imageW: number
+    imageH: number
+    transform?: string
+    style?: Record<string, string>
+}
+
 interface RenderDefs {
     gradients: GradientDef[]
     patterns: PatternDef[]
+    imagePatterns: ImagePatternDef[]
     clips: ClipDef[]
 }
 
@@ -89,6 +110,12 @@ interface RenderImage {
     w: number
     h: number
     clipId: string
+    style?: Record<string, string>
+}
+
+interface RenderImageTile {
+    paint: string
+    style?: Record<string, string>
 }
 
 interface RenderStroke {
@@ -136,6 +163,7 @@ interface RenderedNode {
     shadowStyle?: Record<string, string>
     borderLines: RenderBorderLine[]
     image?: RenderImage
+    imageTile?: RenderImageTile
     strokeBox?: RenderStroke
     text?: RenderText
     textTransform?: string
@@ -672,6 +700,156 @@ const buildText = (body: PptxTextBody, w: number, h: number): RenderText => {
     return { frameStyle, containerStyle, paragraphs }
 }
 
+const mergeStyles = (
+    base?: Record<string, string>,
+    extra?: Record<string, string>,
+): Record<string, string> | undefined => {
+    if (!base && !extra) return undefined
+    const merged: Record<string, string> = { ...base }
+    for (const [key, value] of Object.entries(extra ?? {})) {
+        if (key === 'filter' && merged.filter) {
+            merged.filter = `${merged.filter} ${value}`
+        } else {
+            merged[key] = value
+        }
+    }
+    return merged
+}
+
+const buildBlipEffectStyle = (
+    effects?: PptxBlipEffects,
+): Record<string, string> | undefined => {
+    if (!effects) return undefined
+    const style: Record<string, string> = {}
+    const filters: string[] = []
+    if (typeof effects.alpha === 'number' && Number.isFinite(effects.alpha)) {
+        const alpha = clamp01(effects.alpha)
+        if (alpha < 0.999) style.opacity = String(alpha)
+    }
+    if (typeof effects.lum_bright === 'number' && effects.lum_bright !== 0) {
+        filters.push(`brightness(${Math.max(0, 1 + effects.lum_bright).toFixed(3)})`)
+    }
+    if (typeof effects.lum_contrast === 'number' && effects.lum_contrast !== 0) {
+        filters.push(`contrast(${Math.max(0, 1 + effects.lum_contrast).toFixed(3)})`)
+    }
+    if (effects.grayscale) {
+        filters.push('grayscale(1)')
+    }
+    if (typeof effects.bi_level === 'number' && Number.isFinite(effects.bi_level)) {
+        const threshold = clamp01(effects.bi_level)
+        const gain = threshold > 0.001 ? Math.min(20, 0.5 / threshold) : 20
+        filters.push('grayscale(1)', `brightness(${gain.toFixed(3)})`, 'contrast(100)')
+    }
+    if (filters.length > 0) style.filter = filters.join(' ')
+    return Object.keys(style).length > 0 ? style : undefined
+}
+
+interface ImageFillOptions {
+    crop?: PptxCrop
+    stretch?: PptxStretch
+    tile?: PptxTile
+    effects?: PptxBlipEffects
+    imageSize?: PptxImageSize
+}
+
+interface ImageLayout {
+    image?: RenderImage
+    patternPaint?: string
+}
+
+const buildImageLayout = (
+    href: string,
+    key: string,
+    clipId: string,
+    areaW: number,
+    areaH: number,
+    opts: ImageFillOptions,
+    defs: RenderDefs,
+    extraStyle?: Record<string, string>,
+): ImageLayout => {
+    const crop = {
+        l: clamp01(opts.crop?.l ?? 0),
+        t: clamp01(opts.crop?.t ?? 0),
+        r: clamp01(opts.crop?.r ?? 0),
+        b: clamp01(opts.crop?.b ?? 0),
+    }
+    const fracW = Math.max(0.01, 1 - crop.l - crop.r)
+    const fracH = Math.max(0.01, 1 - crop.t - crop.b)
+    const effectStyle = buildBlipEffectStyle(opts.effects)
+
+    if (opts.tile) {
+        const tile = opts.tile
+        const sx = Number.isFinite(tile.sx) && tile.sx > 0 ? tile.sx : 1
+        const sy = Number.isFinite(tile.sy) && tile.sy > 0 ? tile.sy : 1
+        const pxW = opts.imageSize && opts.imageSize.w_px > 0 ? opts.imageSize.w_px : undefined
+        const pxH = opts.imageSize && opts.imageSize.h_px > 0 ? opts.imageSize.h_px : undefined
+        // 固有像素按 96 DPI 换算为 EMU；缺失时用形状尺寸近似。
+        const baseW = pxW !== undefined ? pxW * EMU_PER_CSS_PX : areaW
+        const baseH = pxH !== undefined ? pxH * EMU_PER_CSS_PX : areaH
+        const tileW = Math.max(1, baseW * sx)
+        const tileH = Math.max(1, baseH * sy)
+        const imageW = tileW / fracW
+        const imageH = tileH / fracH
+        const align = (tile.algn || 'tl').trim()
+        const alignX =
+            align === 't' || align === 'ctr' || align === 'b'
+                ? (areaW - tileW) / 2
+                : align === 'tr' || align === 'r' || align === 'br'
+                  ? areaW - tileW
+                  : 0
+        const alignY =
+            align === 'l' || align === 'ctr' || align === 'r'
+                ? (areaH - tileH) / 2
+                : align === 'bl' || align === 'b' || align === 'br'
+                  ? areaH - tileH
+                  : 0
+        const flip = (tile.flip || 'none').trim()
+        const flipX = flip === 'x' || flip === 'xy'
+        const flipY = flip === 'y' || flip === 'xy'
+        const id = `pl-imgpat-${key}`
+        const transform =
+            flipX || flipY
+                ? `translate(${flipX ? tileW : 0} ${flipY ? tileH : 0}) scale(${flipX ? -1 : 1} ${flipY ? -1 : 1})`
+                : undefined
+        defs.imagePatterns.push({
+            id,
+            href,
+            x: alignX + (Number.isFinite(tile.tx) ? tile.tx : 0),
+            y: alignY + (Number.isFinite(tile.ty) ? tile.ty : 0),
+            tileW,
+            tileH,
+            imageX: -crop.l * imageW,
+            imageY: -crop.t * imageH,
+            imageW,
+            imageH,
+            transform,
+            style: effectStyle,
+        })
+        return { patternPaint: `url(#${id})` }
+    }
+
+    const stretch = opts.stretch
+    const l = clamp01(stretch?.l ?? 0)
+    const t = clamp01(stretch?.t ?? 0)
+    const r = clamp01(stretch?.r ?? 0)
+    const b = clamp01(stretch?.b ?? 0)
+    const targetW = Math.max(0.0001, (1 - l - r) * areaW)
+    const targetH = Math.max(0.0001, (1 - t - b) * areaH)
+    const imageW = targetW / fracW
+    const imageH = targetH / fracH
+    return {
+        image: {
+            href,
+            x: l * areaW - crop.l * imageW,
+            y: t * areaH - crop.t * imageH,
+            w: imageW,
+            h: imageH,
+            clipId,
+            style: mergeStyles(effectStyle, extraStyle),
+        },
+    }
+}
+
 const buildRenderedNode = (
     node: PptxNode,
     index: number,
@@ -706,8 +884,27 @@ const buildRenderedNode = (
             const href = fileUrl(node.fill.src)
             if (href) {
                 const clipId = `${key}-fillclip`
-                defs.clips.push({ id: clipId, path: path ?? rectPath(w, h) })
-                fillImage = { href, x: 0, y: 0, w, h, clipId }
+                const layout = buildImageLayout(
+                    href,
+                    `${key}-fill`,
+                    clipId,
+                    w,
+                    h,
+                    {
+                        crop: node.fill.crop,
+                        stretch: node.fill.stretch,
+                        tile: node.fill.tile,
+                        effects: node.fill.effects,
+                        imageSize: node.fill.image_size,
+                    },
+                    defs,
+                )
+                if (layout.image) {
+                    defs.clips.push({ id: clipId, path: path ?? rectPath(w, h) })
+                    fillImage = layout.image
+                } else if (layout.patternPaint) {
+                    fillPaint = layout.patternPaint
+                }
             }
         } else {
             fillPaint = buildFillPaint(node.fill, key, defs, patternSize)
@@ -733,6 +930,7 @@ const buildRenderedNode = (
     }
     const shadowStyle = filters.length > 0 ? { filter: filters.join(' ') } : undefined
     let image: RenderImage | undefined
+    let imageTile: RenderImageTile | undefined
     let label: string | undefined
     let labelSize: number | undefined
     let labelStroke: RenderStroke | undefined
@@ -741,19 +939,27 @@ const buildRenderedNode = (
         const href = fileUrl(node.src)
         if (href) {
             const clipId = `${key}-picclip`
-            defs.clips.push({ id: clipId, rect: { x: 0, y: 0, w, h } })
-            const crop = node.crop ?? { l: 0, t: 0, r: 0, b: 0 }
-            const fracW = Math.max(0.01, 1 - clamp01(crop.l) - clamp01(crop.r))
-            const fracH = Math.max(0.01, 1 - clamp01(crop.t) - clamp01(crop.b))
-            const imageW = w / fracW
-            const imageH = h / fracH
-            image = {
+            const layout = buildImageLayout(
                 href,
-                x: -clamp01(crop.l) * imageW,
-                y: -clamp01(crop.t) * imageH,
-                w: imageW,
-                h: imageH,
+                `${key}-pic`,
                 clipId,
+                w,
+                h,
+                {
+                    crop: node.crop,
+                    stretch: node.stretch,
+                    tile: node.tile,
+                    effects: node.blip_effects,
+                    imageSize: node.image_size,
+                },
+                defs,
+                shadowStyle,
+            )
+            if (layout.image) {
+                defs.clips.push({ id: clipId, rect: { x: 0, y: 0, w, h } })
+                image = layout.image
+            } else if (layout.patternPaint) {
+                imageTile = { paint: layout.patternPaint, style: shadowStyle }
             }
         } else {
             kind = 'unsupported'
@@ -785,6 +991,7 @@ const buildRenderedNode = (
         shadowStyle,
         borderLines: buildBorderLines(node.borders, w, h),
         image,
+        imageTile,
         strokeBox: kind === 'picture' ? stroke : undefined,
         text: node.text ? buildText(node.text, w, h) : undefined,
         textTransform,
@@ -797,7 +1004,7 @@ const buildRenderedNode = (
 }
 
 const renderSlide = computed(() => {
-    const defs: RenderDefs = { gradients: [], patterns: [], clips: [] }
+    const defs: RenderDefs = { gradients: [], patterns: [], imagePatterns: [], clips: [] }
     const width = slideWidth.value
     const height = slideHeight.value
     const patternSize = Math.max(12700, Math.min(width, height) / 160)
@@ -811,8 +1018,27 @@ const renderSlide = computed(() => {
             const href = fileUrl(background.src)
             if (href) {
                 const clipId = `pl-bgclip-${slideIndex.value}`
-                defs.clips.push({ id: clipId, rect: { x: 0, y: 0, w: width, h: height } })
-                backgroundImage = { href, x: 0, y: 0, w: width, h: height, clipId }
+                const layout = buildImageLayout(
+                    href,
+                    `bg${slideIndex.value}`,
+                    clipId,
+                    width,
+                    height,
+                    {
+                        crop: background.crop,
+                        stretch: background.stretch,
+                        tile: background.tile,
+                        effects: background.effects,
+                        imageSize: background.image_size,
+                    },
+                    defs,
+                )
+                if (layout.image) {
+                    defs.clips.push({ id: clipId, rect: { x: 0, y: 0, w: width, h: height } })
+                    backgroundImage = layout.image
+                } else if (layout.patternPaint) {
+                    backgroundPaint = layout.patternPaint
+                }
             }
         } else {
             backgroundPaint = buildFillPaint(background, `bg${slideIndex.value}`, defs, patternSize)
@@ -1014,6 +1240,28 @@ defineExpose({
                                 stroke-linecap="square"
                             />
                         </pattern>
+                        <pattern
+                            v-for="imagePattern in renderSlide.defs.imagePatterns"
+                            :key="imagePattern.id"
+                            :id="imagePattern.id"
+                            patternUnits="userSpaceOnUse"
+                            :x="imagePattern.x"
+                            :y="imagePattern.y"
+                            :width="imagePattern.tileW"
+                            :height="imagePattern.tileH"
+                        >
+                            <g :transform="imagePattern.transform">
+                                <image
+                                    :href="imagePattern.href"
+                                    :x="imagePattern.imageX"
+                                    :y="imagePattern.imageY"
+                                    :width="imagePattern.imageW"
+                                    :height="imagePattern.imageH"
+                                    preserveAspectRatio="none"
+                                    :style="imagePattern.style"
+                                />
+                            </g>
+                        </pattern>
                         <clipPath
                             v-for="clip in renderSlide.defs.clips"
                             :key="clip.id"
@@ -1048,12 +1296,13 @@ defineExpose({
                     <image
                         v-else
                         :href="renderSlide.backgroundImage.href"
-                        x="0"
-                        y="0"
-                        :width="renderSlide.width"
-                        :height="renderSlide.height"
+                        :x="renderSlide.backgroundImage.x"
+                        :y="renderSlide.backgroundImage.y"
+                        :width="renderSlide.backgroundImage.w"
+                        :height="renderSlide.backgroundImage.h"
                         preserveAspectRatio="none"
                         :clip-path="`url(#${renderSlide.backgroundImage.clipId})`"
+                        :style="renderSlide.backgroundImage.style"
                     />
 
                     <g v-for="node in renderSlide.nodes" :key="node.key" :transform="node.transform">
@@ -1067,6 +1316,7 @@ defineExpose({
                                 :height="node.fillImage.h"
                                 preserveAspectRatio="none"
                                 :clip-path="`url(#${node.fillImage.clipId})`"
+                                :style="node.fillImage.style"
                             />
                             <path
                                 v-if="node.path"
@@ -1103,7 +1353,16 @@ defineExpose({
                                 :height="node.image.h"
                                 preserveAspectRatio="none"
                                 :clip-path="`url(#${node.image.clipId})`"
-                                :style="node.shadowStyle"
+                                :style="node.image.style"
+                            />
+                            <rect
+                                v-else-if="node.imageTile"
+                                x="0"
+                                y="0"
+                                :width="node.w"
+                                :height="node.h"
+                                :fill="node.imageTile.paint"
+                                :style="node.imageTile.style"
                             />
                             <rect
                                 v-if="node.strokeBox"

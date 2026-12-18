@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use quicklook_error::Result;
 
 use super::color::{self, ColorTemplate, parse_color_template};
-use super::model::{PptxFill, PptxGlow, PptxGradientStop, PptxShadow};
+use super::model::{
+    PptxBlipEffects, PptxCrop, PptxFill, PptxGlow, PptxGradientStop, PptxShadow, PptxStretch,
+    PptxTile,
+};
 use super::xml::{self, XmlNode};
 
 #[derive(Debug, Clone, Default)]
@@ -146,7 +149,28 @@ pub(crate) enum FillTemplate {
     },
     Blip {
         r_embed: Option<String>,
+        crop: Option<PptxCrop>,
+        stretch: Option<PptxStretch>,
+        tile: Option<PptxTile>,
+        effects: Option<PptxBlipEffects>,
     },
+}
+
+/// `a:blipFill` 解析结果（图片、形状图片填充与表格样式共用）。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ParsedBlip {
+    pub embed: Option<String>,
+    pub link: Option<String>,
+    pub crop: Option<PptxCrop>,
+    pub stretch: Option<PptxStretch>,
+    pub tile: Option<PptxTile>,
+    pub effects: Option<PptxBlipEffects>,
+}
+
+impl ParsedBlip {
+    pub fn rel_id(&self) -> Option<&str> {
+        self.embed.as_deref().or(self.link.as_deref())
+    }
 }
 
 impl FillTemplate {
@@ -425,13 +449,113 @@ pub(crate) fn parse_fill_template(node: XmlNode<'_, '_>) -> Option<FillTemplate>
             Some(FillTemplate::Pattern { preset, fg, bg })
         },
         "blipFill" => {
-            let r_embed = xml::child(node, "blip")
-                .and_then(|blip| xml::rel_attr(blip, "embed"))
-                .map(str::to_string);
-            Some(FillTemplate::Blip { r_embed })
+            let parsed = parse_blip_fill(node);
+            Some(FillTemplate::Blip {
+                r_embed: parsed.embed.or(parsed.link),
+                crop: parsed.crop,
+                stretch: parsed.stretch,
+                tile: parsed.tile,
+                effects: parsed.effects,
+            })
         },
         _ => None,
     }
+}
+
+/// 解析 `a:srcRect` 裁剪比例（四边 0..1）。
+pub(crate) fn parse_src_rect(node: XmlNode<'_, '_>) -> PptxCrop {
+    PptxCrop {
+        l: xml::attr_pct(node, "l").unwrap_or(0.0).clamp(0.0, 1.0),
+        t: xml::attr_pct(node, "t").unwrap_or(0.0).clamp(0.0, 1.0),
+        r: xml::attr_pct(node, "r").unwrap_or(0.0).clamp(0.0, 1.0),
+        b: xml::attr_pct(node, "b").unwrap_or(0.0).clamp(0.0, 1.0),
+    }
+}
+
+pub(crate) fn parse_blip_fill(node: XmlNode<'_, '_>) -> ParsedBlip {
+    let blip = xml::child(node, "blip");
+    let embed = blip
+        .and_then(|b| xml::rel_attr(b, "embed"))
+        .map(str::to_string);
+    let link = blip
+        .and_then(|b| xml::rel_attr(b, "link"))
+        .map(str::to_string);
+    let crop = xml::child(node, "srcRect")
+        .map(parse_src_rect)
+        .filter(|c| !c.is_zero());
+    let stretch = xml::child(node, "stretch").map(|st| {
+        let rect = xml::child(st, "fillRect");
+        PptxStretch {
+            l: rect
+                .and_then(|r| xml::attr_pct(r, "l"))
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            t: rect
+                .and_then(|r| xml::attr_pct(r, "t"))
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            r: rect
+                .and_then(|r| xml::attr_pct(r, "r"))
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            b: rect
+                .and_then(|r| xml::attr_pct(r, "b"))
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+        }
+    });
+    let tile = xml::child(node, "tile").map(|t| PptxTile {
+        tx: xml::attr_coord(t, "tx").unwrap_or(0.0),
+        ty: xml::attr_coord(t, "ty").unwrap_or(0.0),
+        sx: xml::attr_pct(t, "sx").unwrap_or(1.0).max(0.0),
+        sy: xml::attr_pct(t, "sy").unwrap_or(1.0).max(0.0),
+        flip: xml::attr(t, "flip")
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("none"))
+            .map(str::to_string),
+        algn: xml::attr(t, "algn")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+    });
+    let effects = blip.and_then(parse_blip_effects);
+    ParsedBlip {
+        embed,
+        link,
+        crop,
+        stretch,
+        tile,
+        effects,
+    }
+}
+
+fn parse_blip_effects(blip: XmlNode<'_, '_>) -> Option<PptxBlipEffects> {
+    let mut effects = PptxBlipEffects::default();
+    for child in blip.children().filter(|c| c.is_element()) {
+        match child.tag_name().name() {
+            "alphaModFix" => {
+                effects.alpha = Some(xml::attr_pct(child, "amt").unwrap_or(1.0).clamp(0.0, 1.0));
+            },
+            "grayscl" => effects.grayscale = Some(true),
+            "biLevel" => {
+                effects.bi_level = Some(
+                    xml::attr_pct(child, "thresh")
+                        .unwrap_or(0.5)
+                        .clamp(0.0, 1.0),
+                );
+            },
+            "lum" => {
+                if let Some(v) = xml::attr_pct(child, "bright") {
+                    effects.lum_bright = Some(v.clamp(-1.0, 1.0));
+                }
+                if let Some(v) = xml::attr_pct(child, "contrast") {
+                    effects.lum_contrast = Some(v.clamp(-1.0, 1.0));
+                }
+            },
+            _ => {},
+        }
+    }
+    (!effects.is_empty()).then_some(effects)
 }
 
 pub(crate) fn parse_line_template(node: XmlNode<'_, '_>) -> Option<LineTemplate> {

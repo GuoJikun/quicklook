@@ -159,6 +159,24 @@ impl ListStyle {
     }
 }
 
+/// 构造表格样式 `tcTxStyle` 对应的默认文本列表样式。
+pub(crate) fn table_text_list_style(
+    bold: Option<bool>,
+    italic: Option<bool>,
+    color: Option<ColorTemplate>,
+    latin: Option<String>,
+    ea: Option<String>,
+) -> ListStyle {
+    ListStyle::uniform(TextStyle {
+        bold,
+        italic,
+        color,
+        latin,
+        ea,
+        ..TextStyle::default()
+    })
+}
+
 /// 解析形状样式中的 `a:fontRef`（主题字体引用 + 文本默认颜色）。
 pub(crate) fn font_ref_list_style(node: XmlNode<'_, '_>) -> ListStyle {
     let mut style = TextStyle::default();
@@ -286,7 +304,7 @@ fn parse_align(value: &str) -> Option<PptxAlign> {
     }
 }
 
-fn parse_vertical(value: &str) -> Option<PptxTextVertical> {
+pub(crate) fn parse_vertical(value: &str) -> Option<PptxTextVertical> {
     match value.trim() {
         "vert" => Some(PptxTextVertical::Vert),
         "vert270" => Some(PptxTextVertical::Vert270),

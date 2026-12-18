@@ -824,3 +824,302 @@ fn keeps_placeholder_when_one_slide_fails_to_parse() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    bytes.extend_from_slice(&4u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn applies_table_styles_conditions_merges_and_local_overrides() {
+    let table_styles = format!(
+        r#"<a:tblStyleLst xmlns:a="{NS_A}" def="{{DEF}}">
+  <a:tblStyle styleId="{{DEF}}" styleName="Test">
+    <a:tblBg><a:fillRef idx="1"><a:schemeClr val="accent2"/></a:fillRef></a:tblBg>
+    <a:wholeTbl>
+      <a:tcTxStyle><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef><a:schemeClr val="tx1"/></a:tcTxStyle>
+      <a:tcStyle>
+        <a:tcBdr>
+          <a:left><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:left>
+          <a:right><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:right>
+          <a:top><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:top>
+          <a:bottom><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:bottom>
+          <a:insideH><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:insideH>
+          <a:insideV><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:insideV>
+        </a:tcBdr>
+        <a:fill><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:fill>
+      </a:tcStyle>
+    </a:wholeTbl>
+    <a:band1H>
+      <a:tcStyle>
+        <a:fill><a:solidFill><a:schemeClr val="accent1"><a:tint val="40000"/></a:schemeClr></a:solidFill></a:fill>
+      </a:tcStyle>
+    </a:band1H>
+    <a:firstRow>
+      <a:tcTxStyle b="on" i="on"><a:schemeClr val="lt1"/></a:tcTxStyle>
+      <a:tcStyle>
+        <a:tcBdr>
+          <a:bottom><a:ln w="38100"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:bottom>
+        </a:tcBdr>
+        <a:fill><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:fill>
+      </a:tcStyle>
+    </a:firstRow>
+  </a:tblStyle>
+</a:tblStyleLst>"#
+    );
+    let pres_rels = presentation_rels().replace(
+        "</Relationships>",
+        &format!(
+            r#"  <Relationship Id="rId3" Type="{REL_BASE}/tableStyles" Target="tableStyles.xml"/>
+</Relationships>"#
+        ),
+    );
+    let cell = |text: &str, tc_pr: &str| {
+        format!(
+            r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></a:txBody><a:tcPr>{tc_pr}</a:tcPr></a:tc>"#
+        )
+    };
+    let table_xml = format!(
+        r#"      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="30" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="100000" y="200000"/><a:ext cx="900000" cy="600000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">
+          <a:tbl>
+            <a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{{DEF}}</a:tableStyleId></a:tblPr>
+            <a:tblGrid><a:gridCol w="300000"/><a:gridCol w="300000"/><a:gridCol w="300000"/></a:tblGrid>
+            <a:tr h="200000">
+              <a:tc gridSpan="2"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Header</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+              <a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>V</a:t></a:r></a:p></a:txBody><a:tcPr vert="vert270"><a:lnB w="6350"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:tcPr></a:tc>
+            </a:tr>
+            <a:tr h="200000">
+              {c1}
+              {c2}
+              <a:tc rowSpan="2"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Span</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
+            </a:tr>
+            <a:tr h="200000">
+              {c3}
+              {c4}
+              <a:tc vMerge="1"/>
+            </a:tr>
+          </a:tbl>
+        </a:graphicData></a:graphic>
+      </p:graphicFrame>
+"#,
+        c1 = cell("B1", ""),
+        c2 = cell("B2", ""),
+        c3 = cell("R3", ""),
+        c4 = cell("BG", "<a:noFill/>"),
+    );
+    let slide = slide_xml().replace("</p:spTree>", &format!("{table_xml}    </p:spTree>"));
+    let path = fixture_with_overrides(
+        "table-style",
+        &[
+            ("ppt/_rels/presentation.xml.rels", pres_rels.into_bytes()),
+            ("ppt/tableStyles.xml", table_styles.into_bytes()),
+            ("ppt/slides/slide1.xml", slide.into_bytes()),
+        ],
+    );
+    let deck = read_pptx(&path).expect("table style fixture");
+    let nodes = &deck.slides[0].nodes;
+    let find = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+
+    let header = find("30-r0c0");
+    assert_eq!((header.w, header.h), (600_000.0, 200_000.0));
+    assert!(matches!(
+        header.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#4472C4"
+    ));
+    let header_run = &header.text.as_ref().unwrap().paragraphs[0].runs[0];
+    assert!(header_run.bold);
+    assert!(header_run.italic);
+    assert_eq!(header_run.color, "#FFFFFF");
+    assert_eq!(header_run.font_family.as_deref(), Some("Calibri"));
+
+    let local = find("30-r0c2");
+    assert!(matches!(
+        local.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#00FF00"
+    ));
+    let borders = local.borders.as_ref().expect("local borders");
+    assert_eq!(
+        borders
+            .top
+            .as_ref()
+            .map(|s| (s.color.as_str(), s.width_emu)),
+        Some(("#4472C4", 12_700.0))
+    );
+    assert_eq!(
+        borders
+            .bottom
+            .as_ref()
+            .map(|s| (s.color.as_str(), s.width_emu)),
+        Some(("#FF0000", 6_350.0))
+    );
+    assert_eq!(
+        borders.left.as_ref().map(|s| s.color.as_str()),
+        Some("#4472C4")
+    );
+    assert_eq!(
+        borders.right.as_ref().map(|s| s.color.as_str()),
+        Some("#4472C4")
+    );
+    assert_eq!(
+        local.text.as_ref().unwrap().vertical,
+        Some(PptxTextVertical::Vert270)
+    );
+
+    let band = find("30-r1c0");
+    assert!(matches!(
+        band.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#8FAADC"
+    ));
+    let band_run = &band.text.as_ref().unwrap().paragraphs[0].runs[0];
+    assert!(!band_run.bold);
+    assert_eq!(band_run.color, "#000000");
+
+    let span = find("30-r1c2");
+    assert_eq!(span.h, 400_000.0);
+    assert!(nodes.iter().all(|n| n.id != "30-r2c2"));
+
+    let plain = find("30-r2c0");
+    assert!(matches!(
+        plain.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#FFFFFF"
+    ));
+
+    let bg_cell = find("30-r2c1");
+    assert!(matches!(
+        bg_cell.fill,
+        Some(PptxFill::Solid { ref color }) if color == "#ED7D31"
+    ));
+
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}
+
+#[test]
+fn parses_picture_crop_stretch_tile_effects_and_shape_blip_fill() {
+    let slide = slide_xml().replace(
+        "</p:spTree>",
+        r#"      <p:pic>
+        <p:nvPicPr><p:cNvPr id="40" name="Effects"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill>
+          <a:blip r:embed="rId2">
+            <a:alphaModFix amt="50000"/>
+            <a:grayscl/>
+            <a:lum bright="-20000" contrast="30000"/>
+          </a:blip>
+          <a:srcRect l="5000" t="10000" r="5000" b="10000"/>
+          <a:stretch><a:fillRect l="10000" t="20000" r="10000" b="20000"/></a:stretch>
+        </p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="400000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>
+      <p:pic>
+        <p:nvPicPr><p:cNvPr id="41" name="Tiled"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill>
+          <a:blip r:embed="rId4"><a:biLevel thresh="30000"/></a:blip>
+          <a:tile tx="1mm" ty="2pt" sx="50000" sy="150000" flip="xy" algn="ctr"/>
+        </p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="300000"/><a:ext cx="400000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="42" name="ImageFill"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="0" y="600000"/><a:ext cx="300000" cy="150000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:blipFill>
+            <a:blip r:embed="rId4"><a:alphaModFix amt="80000"/></a:blip>
+            <a:tile tx="0" ty="0" sx="100000" sy="100000"/>
+          </a:blipFill>
+        </p:spPr>
+      </p:sp>
+    </p:spTree>"#,
+    );
+    let rels = slide_rels().replace(
+        "</Relationships>",
+        &format!(
+            r#"  <Relationship Id="rId4" Type="{REL_BASE}/image" Target="../media/tile.png"/>
+</Relationships>"#
+        ),
+    );
+    let path = fixture_with_overrides(
+        "image-effects",
+        &[
+            ("ppt/slides/slide1.xml", slide.into_bytes()),
+            ("ppt/slides/_rels/slide1.xml.rels", rels.into_bytes()),
+            ("ppt/media/tile.png", png_header(40, 20)),
+        ],
+    );
+    let deck = read_pptx(&path).expect("image effects fixture");
+    let nodes = &deck.slides[0].nodes;
+    let find = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap_or_else(|| panic!("{id}"))
+    };
+
+    let pic = find("40");
+    let crop = pic.crop.expect("crop");
+    assert!((crop.l - 0.05).abs() < 1e-9);
+    assert!((crop.t - 0.1).abs() < 1e-9);
+    assert!((crop.r - 0.05).abs() < 1e-9);
+    assert!((crop.b - 0.1).abs() < 1e-9);
+    let stretch = pic.stretch.expect("stretch");
+    assert!((stretch.l - 0.1).abs() < 1e-9);
+    assert!((stretch.t - 0.2).abs() < 1e-9);
+    assert!((stretch.r - 0.1).abs() < 1e-9);
+    assert!((stretch.b - 0.2).abs() < 1e-9);
+    let effects = pic.blip_effects.expect("blip effects");
+    assert!((effects.alpha.unwrap() - 0.5).abs() < 1e-9);
+    assert_eq!(effects.grayscale, Some(true));
+    assert!((effects.lum_bright.unwrap() + 0.2).abs() < 1e-9);
+    assert!((effects.lum_contrast.unwrap() - 0.3).abs() < 1e-9);
+
+    let tiled = find("41");
+    let tile = tiled.tile.as_ref().expect("tile");
+    assert!((tile.tx - 36_000.0).abs() < 1e-6);
+    assert!((tile.ty - 25_400.0).abs() < 1e-6);
+    assert!((tile.sx - 0.5).abs() < 1e-9);
+    assert!((tile.sy - 1.5).abs() < 1e-9);
+    assert_eq!(tile.flip.as_deref(), Some("xy"));
+    assert_eq!(tile.algn.as_deref(), Some("ctr"));
+    let size = tiled.image_size.expect("intrinsic png size");
+    assert_eq!((size.w_px, size.h_px), (40.0, 20.0));
+    let threshold = tiled.blip_effects.expect("biLevel").bi_level.unwrap();
+    assert!((threshold - 0.3).abs() < 1e-9);
+    assert_eq!(tiled.source_part.as_deref(), Some("ppt/media/tile.png"));
+
+    let shape = find("42");
+    let Some(PptxFill::Blip {
+        source_part,
+        tile: fill_tile,
+        effects: fill_effects,
+        image_size,
+        ..
+    }) = shape.fill.as_ref()
+    else {
+        panic!("shape should have blip fill");
+    };
+    assert_eq!(source_part, "ppt/media/tile.png");
+    assert!(fill_tile.is_some());
+    assert_eq!(image_size.map(|s| (s.w_px, s.h_px)), Some((40.0, 20.0)));
+    assert_eq!(
+        fill_effects
+            .as_ref()
+            .and_then(|e| e.alpha.map(|a| (a * 10.0).round())),
+        Some(8.0)
+    );
+
+    let _ = std::fs::remove_file(&path);
+    let _ = clear_pptx_cache();
+}

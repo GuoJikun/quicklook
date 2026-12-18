@@ -70,6 +70,18 @@ pub struct PptxNode {
     pub source_part: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub crop: Option<PptxCrop>,
+    /// 图片拉伸目标子矩形（`a:stretch/a:fillRect`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<PptxStretch>,
+    /// 图片平铺（`a:tile`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<PptxTile>,
+    /// 图片色调/透明度效果（`a:blip` 子节点）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blip_effects: Option<PptxBlipEffects>,
+    /// 原始图像像素尺寸（平铺缩放需要）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_size: Option<PptxImageSize>,
     /// 未支持元素的类型标签（chart / smartart / ole ...）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -98,6 +110,10 @@ impl PptxNode {
             src: None,
             source_part: None,
             crop: None,
+            stretch: None,
+            tile: None,
+            blip_effects: None,
+            image_size: None,
             label: None,
         }
     }
@@ -136,6 +152,16 @@ pub enum PptxFill {
     Blip {
         src: String,
         source_part: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        crop: Option<PptxCrop>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stretch: Option<PptxStretch>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tile: Option<Box<PptxTile>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effects: Option<Box<PptxBlipEffects>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image_size: Option<PptxImageSize>,
     },
 }
 
@@ -197,6 +223,63 @@ impl PptxCrop {
     pub fn is_zero(&self) -> bool {
         self.l == 0.0 && self.t == 0.0 && self.r == 0.0 && self.b == 0.0
     }
+}
+
+/// 图片在形状内的拉伸区域（四边相对形状的内缩比例，0..1）。
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct PptxStretch {
+    pub l: f64,
+    pub t: f64,
+    pub r: f64,
+    pub b: f64,
+}
+
+/// 图片平铺参数：`tx/ty` 为 EMU 偏移，`sx/sy` 为缩放比例。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PptxTile {
+    pub tx: f64,
+    pub ty: f64,
+    pub sx: f64,
+    pub sy: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub algn: Option<String>,
+}
+
+/// `a:blip` 图片效果（透明度、灰度、二值化、亮度/对比度）。
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct PptxBlipEffects {
+    /// 不透明度倍率（0..1）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grayscale: Option<bool>,
+    /// 二值化阈值（0..1）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bi_level: Option<f64>,
+    /// 亮度补偿（-1..1）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lum_bright: Option<f64>,
+    /// 对比度补偿（-1..1）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lum_contrast: Option<f64>,
+}
+
+impl PptxBlipEffects {
+    pub fn is_empty(&self) -> bool {
+        self.alpha.is_none()
+            && self.grayscale.is_none()
+            && self.bi_level.is_none()
+            && self.lum_bright.is_none()
+            && self.lum_contrast.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct PptxImageSize {
+    pub w_px: f64,
+    pub h_px: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -7,6 +7,8 @@ mod geometry;
 mod model;
 mod package;
 mod slide;
+mod table;
+mod table_builtin;
 mod text;
 mod theme;
 mod xml;
@@ -19,6 +21,7 @@ use quicklook_error::{QuickLookError, Result};
 
 use package::Package;
 use slide::SlideEnv;
+use table::TableStyles;
 use text::ListStyle;
 
 pub use model::*;
@@ -54,6 +57,7 @@ pub(crate) struct Parser<'a> {
     pub node_count: usize,
     pub default_text_style: ListStyle,
     pub pres_theme_part: Option<String>,
+    pub table_styles: Rc<TableStyles>,
     pub env_cache: HashMap<String, Rc<SlideEnv>>,
     pub synthesized_ids: u64,
 }
@@ -84,7 +88,12 @@ pub fn read_pptx(file_path: &str) -> Result<PptxDeck> {
     read_pptx_with_limits(file_path, &PptxLimits::default())
 }
 
+#[cfg(test)]
+static TEST_CACHE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn read_pptx_with_limits(file_path: &str, limits: &PptxLimits) -> Result<PptxDeck> {
+    #[cfg(test)]
+    let _cache_guard = TEST_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut pkg = Package::open(file_path, limits.clone())?;
     let mut parser = Parser {
         pkg: &mut pkg,
@@ -93,6 +102,7 @@ fn read_pptx_with_limits(file_path: &str, limits: &PptxLimits) -> Result<PptxDec
         node_count: 0,
         default_text_style: ListStyle::default(),
         pres_theme_part: None,
+        table_styles: Rc::new(TableStyles::default()),
         env_cache: HashMap::new(),
         synthesized_ids: 0,
     };
@@ -101,6 +111,8 @@ fn read_pptx_with_limits(file_path: &str, limits: &PptxLimits) -> Result<PptxDec
 
 /// 清空 PPTX 解析产生的媒体缓存（由系统清理缓存命令调用）。
 pub fn clear_pptx_cache() -> Result<u32> {
+    #[cfg(test)]
+    let _cache_guard = TEST_CACHE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     CacheDir::new("quicklook_pptx").clear()
 }
 

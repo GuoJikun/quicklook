@@ -10,6 +10,7 @@ use quicklook_error::{QuickLookError, Result};
 use zip::ZipArchive;
 
 use super::PptxLimits;
+use super::model::PptxImageSize;
 use super::xml::parse_doc;
 
 #[derive(Debug, Clone)]
@@ -282,6 +283,7 @@ pub(crate) struct Package {
     total_read: u64,
     limits: PptxLimits,
     extracted: HashMap<String, String>,
+    media_sizes: HashMap<String, Option<PptxImageSize>>,
 }
 
 impl Package {
@@ -318,6 +320,7 @@ impl Package {
             total_read: 0,
             limits,
             extracted: HashMap::new(),
+            media_sizes: HashMap::new(),
         })
     }
 
@@ -422,7 +425,12 @@ impl Package {
         }
         let out = path.to_string_lossy().to_string();
         if path.exists() {
-            self.extracted.insert(key, out.clone());
+            let size = match kind {
+                MediaKind::Browser => image_dimensions_from_bytes(&bytes),
+                MediaKind::Vector | MediaKind::Raster => probe_image_dimensions(&out),
+            };
+            self.extracted.insert(key.clone(), out.clone());
+            self.media_sizes.insert(key, size);
             return Ok(out);
         }
         let converted = match kind {
@@ -435,11 +443,209 @@ impl Package {
             })?),
         };
         let data = converted.as_deref().unwrap_or(bytes.as_slice());
+        let size = image_dimensions_from_bytes(data);
         write_atomic(&path, data)
             .map_err(|e| QuickLookError::Io(format!("保存媒体缓存失败: {e}")))?;
-        self.extracted.insert(key, out.clone());
+        self.extracted.insert(key.clone(), out.clone());
+        self.media_sizes.insert(key, size);
         Ok(out)
     }
+
+    /// 返回已提取媒体的固有像素尺寸（基于原始/转换后的媒体字节缓存）。
+    pub fn extracted_media_size(&self, part: &str) -> Option<PptxImageSize> {
+        let key = part.trim_start_matches('/').to_string();
+        self.media_sizes.get(&key).copied().flatten()
+    }
+}
+
+/// 读取已提取媒体文件的固有像素尺寸（PNG/JPEG/GIF/BMP/WebP/SVG）。
+pub(crate) fn probe_image_dimensions(path: &str) -> Option<PptxImageSize> {
+    let bytes = std::fs::read(path).ok()?;
+    image_dimensions_from_bytes(&bytes)
+}
+
+fn image_dimensions_from_bytes(bytes: &[u8]) -> Option<PptxImageSize> {
+    let size = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        png_size(bytes)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        gif_size(bytes)
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        jpeg_size(bytes)
+    } else if bytes.starts_with(b"BM") {
+        bmp_size(bytes)
+    } else if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        webp_size(bytes)
+    } else if looks_like_svg(bytes) {
+        svg_size(bytes)
+    } else {
+        None
+    }?;
+    (size.w_px > 0.0 && size.h_px > 0.0).then_some(size)
+}
+
+fn png_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    if bytes.len() < 24 {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?) as f64;
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?) as f64;
+    Some(PptxImageSize { w_px: w, h_px: h })
+}
+
+fn gif_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    if bytes.len() < 10 {
+        return None;
+    }
+    let w = f64::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+    let h = f64::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    Some(PptxImageSize { w_px: w, h_px: h })
+}
+
+fn jpeg_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    let mut i = 2usize;
+    let len = bytes.len();
+    while i + 1 < len {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let mut marker = bytes[i + 1];
+        i += 2;
+        while marker == 0xFF && i < len {
+            marker = bytes[i];
+            i += 1;
+        }
+        if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD9) {
+            continue;
+        }
+        if i + 2 > len {
+            return None;
+        }
+        let seg_len = usize::from(u16::from_be_bytes([bytes[i], bytes[i + 1]]));
+        if seg_len < 2 {
+            return None;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        );
+        if is_sof {
+            if i + 7 > len {
+                return None;
+            }
+            let h = f64::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = f64::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            return Some(PptxImageSize { w_px: w, h_px: h });
+        }
+        i = i.checked_add(seg_len)?;
+    }
+    None
+}
+
+fn bmp_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    if bytes.len() < 26 {
+        return None;
+    }
+    let header = u32::from_le_bytes(bytes[14..18].try_into().ok()?);
+    let (w, h) = if header == 12 {
+        (
+            i32::from(u16::from_le_bytes([bytes[18], bytes[19]])),
+            i32::from(u16::from_le_bytes([bytes[20], bytes[21]])),
+        )
+    } else {
+        (
+            i32::from_le_bytes(bytes[18..22].try_into().ok()?),
+            i32::from_le_bytes(bytes[22..26].try_into().ok()?),
+        )
+    };
+    Some(PptxImageSize {
+        w_px: f64::from(w.unsigned_abs()),
+        h_px: f64::from(h.unsigned_abs()),
+    })
+}
+
+fn webp_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    if bytes.len() < 16 {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8 " => {
+            if bytes.len() < 30 || bytes[23..26] != [0x9D, 0x01, 0x2A] {
+                return None;
+            }
+            let w = f64::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+            let h = f64::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            Some(PptxImageSize { w_px: w, h_px: h })
+        },
+        b"VP8L" => {
+            if bytes.len() < 25 || bytes[20] != 0x2F {
+                return None;
+            }
+            let bits = u32::from_le_bytes(bytes[21..25].try_into().ok()?);
+            let w = f64::from((bits & 0x3FFF) + 1);
+            let h = f64::from(((bits >> 14) & 0x3FFF) + 1);
+            Some(PptxImageSize { w_px: w, h_px: h })
+        },
+        b"VP8X" => {
+            if bytes.len() < 30 {
+                return None;
+            }
+            let w = f64::from(u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]) + 1);
+            let h = f64::from(u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]) + 1);
+            Some(PptxImageSize { w_px: w, h_px: h })
+        },
+        _ => None,
+    }
+}
+
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(head);
+    text.contains("<svg")
+}
+
+fn svg_size(bytes: &[u8]) -> Option<PptxImageSize> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    let lower = head.to_ascii_lowercase();
+    let start = lower.find("<svg")?;
+    let end = lower[start..].find('>').map(|i| start + i)?;
+    let tag = &head[start..end];
+    let lower_tag = tag.to_ascii_lowercase();
+    let attr = |name: &str| -> Option<String> {
+        let mut search_from = 0usize;
+        loop {
+            let idx = lower_tag[search_from..].find(name)? + search_from;
+            let after = &tag[idx + name.len()..];
+            let trimmed = after.trim_start();
+            if let Some(rest) = trimmed.strip_prefix("=\"") {
+                let value_end = rest.find('"')?;
+                return Some(rest[..value_end].to_string());
+            }
+            if let Some(rest) = trimmed.strip_prefix("='") {
+                let value_end = rest.find('\'')?;
+                return Some(rest[..value_end].to_string());
+            }
+            search_from = idx + name.len();
+        }
+    };
+    if let Some(view_box) = attr("viewbox") {
+        let nums: Vec<f64> = view_box
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .collect();
+        if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+            return Some(PptxImageSize { w_px: nums[2], h_px: nums[3] });
+        }
+    }
+    let parse_len = |value: String| -> Option<f64> {
+        let v = value
+            .trim()
+            .trim_end_matches(|c: char| c.is_alphabetic() || c == '%');
+        v.parse::<f64>().ok().filter(|n| *n > 0.0)
+    };
+    let w = attr("width").and_then(parse_len)?;
+    let h = attr("height").and_then(parse_len)?;
+    Some(PptxImageSize { w_px: w, h_px: h })
 }
 
 #[cfg(test)]
@@ -582,5 +788,53 @@ mod tests {
             "ppt/slides/_rels/slide1.xml.rels"
         );
         assert_eq!(rels_part_for(""), "_rels/.rels");
+    }
+
+    fn assert_size(size: Option<PptxImageSize>, w: f64, h: f64) {
+        let size = size.expect("dimensions");
+        assert_eq!((size.w_px, size.h_px), (w, h));
+    }
+
+    #[test]
+    fn probes_common_image_dimensions() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[0; 8]);
+        png.extend_from_slice(&640u32.to_be_bytes());
+        png.extend_from_slice(&480u32.to_be_bytes());
+        assert_size(image_dimensions_from_bytes(&png), 640.0, 480.0);
+
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&320u16.to_le_bytes());
+        gif.extend_from_slice(&200u16.to_le_bytes());
+        gif.extend_from_slice(&[0; 4]);
+        assert_size(image_dimensions_from_bytes(&gif), 320.0, 200.0);
+
+        let jpeg = [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x20, 0x00, 0x30, 0x03, 0x01, 0x22,
+            0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+        ];
+        assert_size(image_dimensions_from_bytes(&jpeg), 48.0, 32.0);
+
+        let mut bmp = b"BM".to_vec();
+        bmp.extend_from_slice(&[0; 12]);
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&800i32.to_le_bytes());
+        bmp.extend_from_slice(&(-600i32).to_le_bytes());
+        assert_size(image_dimensions_from_bytes(&bmp), 800.0, 600.0);
+
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&[0; 4]);
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"VP8L");
+        webp.extend_from_slice(&[0; 4]);
+        webp.push(0x2F);
+        let bits: u32 = (9u32 - 1) | ((5u32 - 1) << 14);
+        webp.extend_from_slice(&bits.to_le_bytes());
+        webp.extend_from_slice(&[0; 4]);
+        assert_size(image_dimensions_from_bytes(&webp), 9.0, 5.0);
+
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"></svg>"#;
+        assert_size(image_dimensions_from_bytes(svg), 120.0, 90.0);
+        assert!(image_dimensions_from_bytes(b"not an image").is_none());
     }
 }

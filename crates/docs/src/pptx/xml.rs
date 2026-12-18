@@ -104,6 +104,28 @@ pub fn attr_pct(node: Node<'_, '_>, name: &str) -> Option<f64> {
     attr(node, name).and_then(pct_value)
 }
 
+/// 解析 ST_Coordinate（EMU，支持 mm/cm/in/pt/pc/pi 物理单位）。
+pub fn parse_coord_value(value: &str) -> Option<f64> {
+    let v = value.trim();
+    for (suffix, factor) in [
+        ("mm", 36_000.0),
+        ("cm", 360_000.0),
+        ("in", 914_400.0),
+        ("pt", 12_700.0),
+        ("pc", 152_400.0),
+        ("pi", 152_400.0),
+    ] {
+        if let Some(num) = v.strip_suffix(suffix) {
+            return num.trim().parse::<f64>().ok().map(|n| n * factor);
+        }
+    }
+    v.parse::<f64>().ok()
+}
+
+pub fn attr_coord(node: Node<'_, '_>, name: &str) -> Option<f64> {
+    attr(node, name).and_then(parse_coord_value)
+}
+
 /// 元素自身及其后代文本节点的拼接（用于 `a:t` 等）。
 pub fn text_content(node: Node<'_, '_>) -> String {
     let mut out = String::new();

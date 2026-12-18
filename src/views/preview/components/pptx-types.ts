@@ -16,7 +16,16 @@ export type PptxFill =
           stops: PptxGradientStop[]
       }
     | { type: 'pattern'; preset: string; fg_color: string; bg_color: string }
-    | { type: 'blip'; src: string; source_part: string }
+    | {
+          type: 'blip'
+          src: string
+          source_part: string
+          crop?: PptxCrop
+          stretch?: PptxStretch
+          tile?: PptxTile
+          effects?: PptxBlipEffects
+          image_size?: PptxImageSize
+      }
 
 export interface PptxStroke {
     color: string
@@ -50,6 +59,43 @@ export interface PptxCrop {
     t: number
     r: number
     b: number
+}
+
+/** 图片拉伸目标子矩形（四边相对形状的内缩比例，0..1） */
+export interface PptxStretch {
+    l: number
+    t: number
+    r: number
+    b: number
+}
+
+/** 图片平铺：tx/ty 为 EMU 偏移，sx/sy 为缩放比例 */
+export interface PptxTile {
+    tx: number
+    ty: number
+    sx: number
+    sy: number
+    flip?: string
+    algn?: string
+}
+
+/** `a:blip` 图片色调/透明度效果 */
+export interface PptxBlipEffects {
+    /** 不透明度倍率（0..1） */
+    alpha?: number
+    grayscale?: boolean
+    /** 二值化阈值（0..1） */
+    bi_level?: number
+    /** 亮度补偿（-1..1） */
+    lum_bright?: number
+    /** 对比度补偿（-1..1） */
+    lum_contrast?: number
+}
+
+/** 原始图像像素尺寸 */
+export interface PptxImageSize {
+    w_px: number
+    h_px: number
 }
 
 export type PptxNodeType = 'shape' | 'picture' | 'unsupported'
@@ -140,6 +186,10 @@ export interface PptxNode {
     src?: string
     source_part?: string
     crop?: PptxCrop
+    stretch?: PptxStretch
+    tile?: PptxTile
+    blip_effects?: PptxBlipEffects
+    image_size?: PptxImageSize
     label?: string
 }
 

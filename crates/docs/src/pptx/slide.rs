@@ -10,9 +10,13 @@ use super::color::{ColorTemplate, parse_color_template};
 use super::geometry;
 use super::model::*;
 use super::package::Relationships;
+use super::table::{
+    BorderSide, RawBorder, RawFillSpec, TableStyleDef, TableStyles, TableTextOverlay,
+    parse_table_flags,
+};
 use super::text::{self, BodyProps, ListStyle};
 use super::theme::{
-    ColorMap, FillTemplate, LineTemplate, ObjectDefaults, ResolvedEffect, Theme,
+    ColorMap, FillTemplate, LineTemplate, ObjectDefaults, ResolvedEffect, Theme, parse_blip_fill,
     parse_effect_template, parse_fill_template, parse_theme,
 };
 use super::xml::{self, XmlNode};
@@ -115,6 +119,7 @@ struct ShapeCtx<'a> {
     default_style: &'a ListStyle,
     layout_phs: &'a [PlaceholderTemplate],
     master_phs: &'a [PlaceholderTemplate],
+    table_styles: &'a TableStyles,
     id_prefix: &'a str,
 }
 
@@ -208,6 +213,16 @@ pub(crate) fn read_deck(parser: &mut Parser) -> Result<PptxDeck> {
     parser.pres_theme_part = pres_rels
         .find_by_type_suffix("/theme")
         .and_then(|r| parser.pkg.resolve_rel(&pres_part, r));
+    if let Some(table_styles_part) = pres_rels
+        .find_by_type_suffix("/tableStyles")
+        .and_then(|r| parser.pkg.resolve_rel(&pres_part, r))
+        && let Some(text) = read_part_text(parser, &table_styles_part)
+    {
+        match TableStyles::parse(&text, &table_styles_part) {
+            Ok(styles) => parser.table_styles = Rc::new(styles),
+            Err(e) => parser.warn(format!("解析表格样式失败 ({table_styles_part}): {e}")),
+        }
+    }
 
     let mut slide_parts: Vec<String> = Vec::new();
     if let Some(sld_id_lst) = xml::child(root, "sldIdLst") {
@@ -434,6 +449,7 @@ fn parse_template_shapes(
         return Ok((Vec::new(), Vec::new()));
     };
     let rels = parser.pkg.rels(part);
+    let table_styles = parser.table_styles.clone();
     let ctx = ShapeCtx {
         part,
         rels: &rels,
@@ -443,6 +459,7 @@ fn parse_template_shapes(
         default_style,
         layout_phs: &[],
         master_phs,
+        table_styles: &table_styles,
         id_prefix,
     };
     let mut placeholders = Vec::new();
@@ -788,12 +805,27 @@ fn resolve_fill_template_with_pkg(
     map: &ColorMap,
     ph: Option<[u8; 3]>,
 ) -> Option<PptxFill> {
-    if let FillTemplate::Blip { r_embed } = tpl {
+    if let FillTemplate::Blip { r_embed, crop, stretch, tile, effects } = tpl {
         let id = r_embed.as_deref()?;
         let rel = rels.get(id)?;
         let target = parser.pkg.resolve_rel(base_part, rel)?;
         return match parser.pkg.extract_media(&target) {
-            Ok(src) => Some(PptxFill::Blip { src, source_part: target }),
+            Ok(src) => {
+                let image_size = if tile.is_some() {
+                    parser.pkg.extracted_media_size(&target)
+                } else {
+                    None
+                };
+                Some(PptxFill::Blip {
+                    src,
+                    source_part: target,
+                    crop: *crop,
+                    stretch: *stretch,
+                    tile: tile.clone().map(Box::new),
+                    effects: (*effects).map(Box::new),
+                    image_size,
+                })
+            },
             Err(e) => {
                 parser.warn(format!("提取媒体失败 ({target}): {e}"));
                 None
@@ -1095,6 +1127,10 @@ fn parse_sp(
         src: None,
         source_part: None,
         crop: None,
+        stretch: None,
+        tile: None,
+        blip_effects: None,
+        image_size: None,
         label: None,
     }))
 }
@@ -1124,12 +1160,11 @@ fn parse_pic(
     };
 
     let blip_fill = xml::child(pic, "blipFill");
-    let blip = blip_fill.and_then(|bf| xml::child(bf, "blip"));
-    let rel_id = blip.and_then(|b| xml::rel_attr(b, "embed").or_else(|| xml::rel_attr(b, "link")));
+    let blip = blip_fill.map(parse_blip_fill).unwrap_or_default();
     let mut src = None;
     let mut source_part = None;
     let mut loaded = false;
-    if let Some(rid) = rel_id {
+    if let Some(rid) = blip.rel_id() {
         if let Some(rel) = ctx.rels.get(rid) {
             if let Some(target) = parser.pkg.resolve_rel(ctx.part, rel) {
                 match parser.pkg.extract_media(&target) {
@@ -1148,9 +1183,17 @@ fn parse_pic(
         }
     }
 
-    let crop = blip_fill
-        .and_then(|bf| xml::child(bf, "srcRect"))
-        .and_then(parse_crop);
+    let image_size = if loaded && blip.tile.is_some() {
+        source_part
+            .as_deref()
+            .and_then(|part| parser.pkg.extracted_media_size(part))
+    } else {
+        None
+    };
+    let crop = blip.crop;
+    let stretch = blip.stretch;
+    let tile = blip.tile;
+    let blip_effects = blip.effects;
     let style = xml::child(pic, "style");
     let stroke = parse_shape_line_spec(sp_pr, style)
         .and_then(|spec| resolve_line_spec(ctx.theme, ctx.map, &spec));
@@ -1187,18 +1230,12 @@ fn parse_pic(
         src,
         source_part,
         crop: if loaded { crop } else { None },
+        stretch: if loaded { stretch } else { None },
+        tile: if loaded { tile } else { None },
+        blip_effects: if loaded { blip_effects } else { None },
+        image_size: if loaded { image_size } else { None },
         label,
     }))
-}
-
-fn parse_crop(node: XmlNode<'_, '_>) -> Option<PptxCrop> {
-    let crop = PptxCrop {
-        l: xml::attr_pct(node, "l").unwrap_or(0.0).clamp(0.0, 1.0),
-        t: xml::attr_pct(node, "t").unwrap_or(0.0).clamp(0.0, 1.0),
-        r: xml::attr_pct(node, "r").unwrap_or(0.0).clamp(0.0, 1.0),
-        b: xml::attr_pct(node, "b").unwrap_or(0.0).clamp(0.0, 1.0),
-    };
-    (!crop.is_zero()).then_some(crop)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1422,6 +1459,10 @@ fn parse_graphic_frame(
         src: None,
         source_part: None,
         crop: None,
+        stretch: None,
+        tile: None,
+        blip_effects: None,
+        image_size: None,
         label: Some(label),
     }])
 }
@@ -1446,6 +1487,7 @@ fn parse_cell_anchor(value: &str) -> Option<PptxAnchor> {
     }
 }
 
+#[cfg(test)]
 fn parse_cell_borders(
     tc_pr: XmlNode<'_, '_>,
     theme: &Theme,
@@ -1463,6 +1505,77 @@ fn parse_cell_borders(
         left: side("lnL"),
     };
     (!borders.is_empty()).then_some(borders)
+}
+
+fn resolve_raw_fill_spec(
+    parser: &mut Parser,
+    base_part: &str,
+    rels: Option<&Relationships>,
+    spec: &RawFillSpec,
+    theme: &Theme,
+    map: &ColorMap,
+) -> Option<PptxFill> {
+    match spec {
+        RawFillSpec::Fill(FillTemplate::None) => None,
+        RawFillSpec::Fill(tpl @ FillTemplate::Blip { .. }) => {
+            let rels = rels?;
+            resolve_fill_template_with_pkg(parser, base_part, rels, tpl, theme, map, None)
+        },
+        RawFillSpec::Fill(tpl) => tpl.resolve_with(theme, map, None),
+        RawFillSpec::Ref { idx, ph } => {
+            let ph_rgb = resolve_ph_rgb(theme, map, ph.as_ref(), None);
+            let tpl = if *idx >= 1001 {
+                theme.bg_fill_styles.get(idx.checked_sub(1001)?)?
+            } else {
+                theme.fill_styles.get(idx.checked_sub(1)?)?
+            };
+            tpl.resolve_with(theme, map, ph_rgb)
+        },
+    }
+}
+
+fn normalize_border_width(width: Option<f64>) -> f64 {
+    let w = width.unwrap_or(9525.0);
+    if w.is_finite() && w > 0.0 { w } else { 9525.0 }
+}
+
+fn normalize_border_dash(dash: Option<String>) -> Option<String> {
+    dash.filter(|d| !d.trim().is_empty() && !d.eq_ignore_ascii_case("solid"))
+}
+
+fn resolve_style_border(raw: &RawBorder, theme: &Theme, map: &ColorMap) -> Option<PptxStroke> {
+    match raw {
+        RawBorder::Clear => None,
+        RawBorder::Line { width, dash, fill } => {
+            let fill = fill.as_deref()?;
+            if matches!(fill, FillTemplate::None) {
+                return None;
+            }
+            let color = resolve_template_fill_no_pkg(theme, map, fill, None)
+                .as_ref()
+                .and_then(stroke_color_from_fill)?;
+            Some(PptxStroke {
+                color,
+                width_emu: normalize_border_width(*width),
+                dash: normalize_border_dash(dash.clone()),
+            })
+        },
+        RawBorder::Ref { idx, ph } => {
+            let lt = theme.line_styles.get(idx.checked_sub(1)?)?;
+            if matches!(lt.fill, FillTemplate::None) {
+                return None;
+            }
+            let ph_rgb = resolve_ph_rgb(theme, map, ph.as_ref(), None);
+            let color = resolve_template_fill_no_pkg(theme, map, &lt.fill, ph_rgb)
+                .as_ref()
+                .and_then(stroke_color_from_fill)?;
+            Some(PptxStroke {
+                color,
+                width_emu: normalize_border_width(Some(lt.width_emu)),
+                dash: normalize_border_dash(lt.dash.clone()),
+            })
+        },
+    }
 }
 
 fn parse_table(
@@ -1521,8 +1634,46 @@ fn parse_table(
     let mut base_list = ctx.default_style.clone();
     base_list = base_list.overlay(&ctx.master_styles.other);
 
+    let tbl_pr = xml::child(tbl, "tblPr");
+    let flags = parse_table_flags(tbl_pr);
+    let style_id = tbl_pr
+        .and_then(|pr| xml::child(pr, "tableStyleId"))
+        .map(xml::text_content)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| ctx.table_styles.default_style_id.clone());
+    let style_def: Option<TableStyleDef> = style_id
+        .as_deref()
+        .and_then(|id| ctx.table_styles.resolve_style(id));
+    let style_rels = if ctx.table_styles.part.is_empty() {
+        None
+    } else {
+        Some(parser.pkg.rels(&ctx.table_styles.part))
+    };
+
+    let table_bg_fill = if let Some(node) = tbl_pr.and_then(find_fill_child) {
+        parse_fill_template(node).and_then(|tpl| {
+            resolve_fill_template_with_pkg(
+                parser, ctx.part, ctx.rels, &tpl, ctx.theme, ctx.map, None,
+            )
+        })
+    } else if let Some(spec) = style_def.as_ref().and_then(|s| s.tbl_bg.as_ref()) {
+        resolve_raw_fill_spec(
+            parser,
+            &ctx.table_styles.part,
+            style_rels.as_ref(),
+            spec,
+            ctx.theme,
+            ctx.map,
+        )
+    } else {
+        None
+    };
+
     let mut out = Vec::new();
     let frame_xfrm = frame_group_xfrm(xfrm);
+    let row_count = scaled_heights.len();
+    let col_count = scaled_widths.len();
     for (r_idx, tr) in rows.iter().enumerate() {
         let mut col = 0usize;
         for tc in xml::children(*tr, "tc") {
@@ -1530,27 +1681,95 @@ fn parse_table(
             let row_span = xml::attr_u32(tc, "rowSpan").unwrap_or(1).max(1) as usize;
             let h_merge = xml::attr_bool(tc, "hMerge").unwrap_or(false);
             let v_merge = xml::attr_bool(tc, "vMerge").unwrap_or(false);
-            if col >= scaled_widths.len() {
+            if col >= col_count {
                 break;
             }
             if !h_merge && !v_merge {
-                let col_end = (col + grid_span).min(scaled_widths.len());
-                let row_end = (r_idx + row_span).min(scaled_heights.len());
+                let col_end_exclusive = (col + grid_span).min(col_count);
+                let row_end_exclusive = (r_idx + row_span).min(row_count);
+                let col_end = col_end_exclusive.saturating_sub(1).max(col);
+                let row_end = row_end_exclusive.saturating_sub(1).max(r_idx);
                 let x = col_prefix[col];
-                let w = col_prefix[col_end] - x;
+                let w = col_prefix[col_end_exclusive] - x;
                 let y = row_prefix[r_idx];
-                let h = row_prefix[row_end] - y;
+                let h = row_prefix[row_end_exclusive] - y;
+
+                let regions = style_def
+                    .as_ref()
+                    .map(|def| {
+                        def.active_regions(
+                            &flags, r_idx, col, row_end, col_end, row_count, col_count,
+                        )
+                    })
+                    .unwrap_or_default();
+
+                let mut style_fill_spec: Option<&RawFillSpec> = None;
+                let mut text_overlay = TableTextOverlay::default();
+                let mut style_sides: [Option<PptxStroke>; 4] = [None, None, None, None];
+                let side_order = [
+                    BorderSide::Top,
+                    BorderSide::Right,
+                    BorderSide::Bottom,
+                    BorderSide::Left,
+                ];
+                for region in &regions {
+                    if let Some(spec) = region.style.fill.as_ref() {
+                        style_fill_spec = Some(spec);
+                    }
+                    text_overlay.apply(&region.style.text);
+                    for (idx, side) in side_order.iter().copied().enumerate() {
+                        if let Some(raw) = region.style.borders.effective_border(
+                            region.kind,
+                            side,
+                            r_idx,
+                            col,
+                            row_end,
+                            col_end,
+                            row_count,
+                            col_count,
+                        ) {
+                            style_sides[idx] = resolve_style_border(raw, ctx.theme, ctx.map);
+                        }
+                    }
+                }
 
                 let tc_pr = xml::child(tc, "tcPr");
-                let fill = tc_pr
-                    .and_then(find_fill_child)
-                    .and_then(parse_fill_template)
-                    .and_then(|tpl| {
+                let explicit_fill = if let Some(node) = tc_pr.and_then(find_fill_child) {
+                    parse_fill_template(node).and_then(|tpl| {
                         resolve_fill_template_with_pkg(
                             parser, ctx.part, ctx.rels, &tpl, ctx.theme, ctx.map, None,
                         )
-                    });
-                let borders = tc_pr.and_then(|pr| parse_cell_borders(pr, ctx.theme, ctx.map));
+                    })
+                } else if let Some(spec) = style_fill_spec {
+                    resolve_raw_fill_spec(
+                        parser,
+                        &ctx.table_styles.part,
+                        style_rels.as_ref(),
+                        spec,
+                        ctx.theme,
+                        ctx.map,
+                    )
+                } else {
+                    None
+                };
+                let fill = explicit_fill.or_else(|| table_bg_fill.clone());
+
+                let mut final_sides = style_sides;
+                if let Some(pr) = tc_pr {
+                    for (name, idx) in [("lnT", 0usize), ("lnR", 1), ("lnB", 2), ("lnL", 3)] {
+                        if let Some(ln) = xml::child(pr, name) {
+                            let spec = parse_line_node(ln);
+                            final_sides[idx] = resolve_line_spec(ctx.theme, ctx.map, &spec);
+                        }
+                    }
+                }
+                let borders = PptxBorders {
+                    top: final_sides[0].take(),
+                    right: final_sides[1].take(),
+                    bottom: final_sides[2].take(),
+                    left: final_sides[3].take(),
+                };
+                let borders = (!borders.is_empty()).then_some(borders);
 
                 let mut text = None;
                 let mut has_text = false;
@@ -1571,15 +1790,11 @@ fn parse_table(
                         cell.t_ins = xml::attr_f64(pr, "marT");
                         cell.r_ins = xml::attr_f64(pr, "marR");
                         cell.b_ins = xml::attr_f64(pr, "marB");
+                        cell.vert = xml::attr(pr, "vert").map(text::parse_vertical);
                     }
                     let inherited = defaults.overlay(&cell);
-                    let body = text::parse_text_body(
-                        tb,
-                        std::slice::from_ref(&base_list),
-                        &inherited,
-                        ctx.theme,
-                        ctx.map,
-                    );
+                    let lists = [base_list.clone(), text_overlay.to_list_style()];
+                    let body = text::parse_text_body(tb, &lists, &inherited, ctx.theme, ctx.map);
                     has_text = text::body_has_text(&body);
                     if has_text {
                         text = Some(body);
@@ -1707,6 +1922,7 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
     let mut map = env.base_map.clone();
     apply_clr_map_override(root, &mut map);
     let default_style = parser.default_text_style.clone();
+    let table_styles = parser.table_styles.clone();
     let ctx = ShapeCtx {
         part,
         rels: &slide_rels,
@@ -1716,6 +1932,7 @@ pub(crate) fn parse_slide(parser: &mut Parser, part: &str, index: u32) -> Result
         default_style: &default_style,
         layout_phs: &env.layout_placeholders,
         master_phs: &env.master_placeholders,
+        table_styles: &table_styles,
         id_prefix: "",
     };
 
