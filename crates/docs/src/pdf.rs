@@ -159,6 +159,14 @@ fn with_doc<T>(
 ) -> Result<T, QuickLookError> {
     let key = content_hash(path)
         .map_err(|e| QuickLookError::PdfRendering(format!("计算 PDF 内容摘要失败: {e}")))?;
+    with_doc_by_key(path, key, f)
+}
+
+fn with_doc_by_key<T>(
+    path: &str,
+    key: ContentHash,
+    f: impl FnOnce(&PdfDocument<'static>) -> Result<T, QuickLookError>,
+) -> Result<T, QuickLookError> {
     let mut cache = doc_cache()
         .lock()
         .map_err(|e| QuickLookError::PdfRendering(format!("锁竞争失败: {}", e)))?;
@@ -299,7 +307,7 @@ pub fn render_pdf_page(
 
     // 只在栅格化阶段持锁；DynamicImage 已持有像素数据，编码/写盘放到锁外，
     // 避免 WebP 编码期间阻塞其它页渲染请求。
-    let (dynamic_image, width, height) = with_doc(path, |doc| {
+    let (dynamic_image, width, height) = with_doc_by_key(path, digest, |doc| {
         let pages = doc.pages();
         let page_count = pages.len();
         if page_index >= page_count as u32 {

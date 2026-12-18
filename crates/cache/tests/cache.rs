@@ -83,6 +83,29 @@ fn content_hash_changes_with_file_content() {
 }
 
 #[test]
+fn content_hash_changes_with_same_size_and_mtime() {
+    let root = unique_root("same-meta");
+    let cache = CacheDir::with_root(&root, "files");
+    cache.ensure().unwrap();
+    let file = cache.file_path("source.txt");
+    std::fs::write(&file, b"aaaa").unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let path = file.to_string_lossy().to_string();
+
+    let first = content_hash(&path).unwrap();
+    std::fs::write(&file, b"bbbb").unwrap();
+    let handle = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    handle.set_modified(modified).unwrap();
+    drop(handle);
+    let second = content_hash(&path).unwrap();
+
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 4);
+    assert_ne!(first, second);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn content_hash_is_content_addressed_across_paths() {
     let root = unique_root("path");
     let cache = CacheDir::with_root(&root, "files");

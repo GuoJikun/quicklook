@@ -1,27 +1,12 @@
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
-use std::time::SystemTime;
 
 use quicklook_error::QuickLookError;
 
 /// BLAKE3 256 位内容摘要。
 pub type ContentHash = [u8; 32];
-
-struct HashMemo {
-    len: u64,
-    modified: Option<SystemTime>,
-    digest: ContentHash,
-}
-
-/// 最多缓存 128 个文件的摘要，避免长时间运行后无限增长。
-const MAX_HASH_MEMO: usize = 128;
-
-static HASH_MEMO: LazyLock<Mutex<HashMap<String, HashMemo>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// 返回缓存根目录。
 ///
@@ -34,26 +19,11 @@ pub fn root() -> PathBuf {
 
 /// 流式计算文件内容的 BLAKE3 摘要。
 ///
-/// 非加密 64 位哈希会存在理论碰撞，也不能保证同大小同 mtime 的内容变化可被识别；
-/// 这里直接对文件字节做 256 位内容寻址。同一进程内按（路径 + 大小 + mtime）缓存摘要，
-/// 避免 PDF 多页渲染等场景重复读取同一大文件。
+/// 非加密 64 位哈希会存在理论碰撞；这里直接对当前文件字节做 256 位内容寻址。
+/// 不做基于（路径 + 大小 + mtime）的摘要缓存，避免同大小且时间戳未变化时返回旧摘要。
 pub fn content_hash(path: &str) -> Result<ContentHash, QuickLookError> {
     let mut file =
         File::open(path).map_err(|e| QuickLookError::Io(format!("打开文件失败 ({path}): {e}")))?;
-    let metadata = file
-        .metadata()
-        .map_err(|e| QuickLookError::Io(format!("读取文件元数据失败 ({path}): {e}")))?;
-    let len = metadata.len();
-    let modified = metadata.modified().ok();
-
-    if let Ok(memo) = HASH_MEMO.lock()
-        && let Some(entry) = memo.get(path)
-        && entry.len == len
-        && entry.modified == modified
-    {
-        return Ok(entry.digest);
-    }
-
     let mut hasher = blake3::Hasher::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -65,18 +35,7 @@ pub fn content_hash(path: &str) -> Result<ContentHash, QuickLookError> {
         }
         hasher.update(&buf[..n]);
     }
-    let digest: ContentHash = *hasher.finalize().as_bytes();
-
-    if let Ok(mut memo) = HASH_MEMO.lock() {
-        if memo.len() >= MAX_HASH_MEMO
-            && !memo.contains_key(path)
-            && let Some(oldest) = memo.keys().next().cloned()
-        {
-            memo.remove(&oldest);
-        }
-        memo.insert(path.to_string(), HashMemo { len, modified, digest });
-    }
-    Ok(digest)
+    Ok(*hasher.finalize().as_bytes())
 }
 
 /// 将多个字段做长度前缀编码后合并为 BLAKE3 摘要，返回 64 位小写十六进制 key。

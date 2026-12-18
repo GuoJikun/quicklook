@@ -325,18 +325,23 @@ impl Package {
     }
 
     pub fn read_part(&mut self, part: &str) -> Result<Option<Vec<u8>>> {
+        let max_bytes = self.limits.max_entry_bytes;
+        self.read_part_limited(part, max_bytes)
+    }
+
+    fn read_part_limited(&mut self, part: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
         let key = part.trim_start_matches('/').to_lowercase();
         let Some(actual) = self.part_index.get(&key).cloned() else {
             return Ok(None);
         };
+        let cap = max_bytes.min(self.limits.max_entry_bytes);
         let mut entry = self
             .archive
             .by_name(&actual)
             .map_err(|e| QuickLookError::PptxParse(format!("读取部件失败 ({part}): {e}")))?;
-        if entry.size() > self.limits.max_entry_bytes {
+        if entry.size() > cap {
             return Err(QuickLookError::PptxTooLarge);
         }
-        let cap = self.limits.max_entry_bytes;
         let mut buf = Vec::new();
         (&mut entry)
             .take(cap.saturating_add(1))
@@ -353,10 +358,11 @@ impl Package {
     }
 
     pub fn read_text(&mut self, part: &str) -> Result<Option<String>> {
-        let Some(bytes) = self.read_part(part)? else {
+        let max_xml = self.limits.max_xml_bytes;
+        let Some(bytes) = self.read_part_limited(part, max_xml)? else {
             return Ok(None);
         };
-        if bytes.len() as u64 > self.limits.max_xml_bytes {
+        if bytes.len() as u64 > max_xml {
             return Err(QuickLookError::PptxTooLarge);
         }
         Ok(Some(decode_xml_text(&bytes, part)?))
@@ -836,5 +842,43 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"></svg>"#;
         assert_size(image_dimensions_from_bytes(svg), 120.0, 90.0);
         assert!(image_dimensions_from_bytes(b"not an image").is_none());
+    }
+
+    #[test]
+    fn read_text_rejects_oversized_xml_before_decompression() {
+        use std::io::Write;
+
+        use zip::write::SimpleFileOptions;
+
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("ppt/presentation.xml", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(&vec![b'x'; 2048]).unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        let path = std::env::temp_dir().join(format!(
+            "quicklook-pptx-xml-cap-{}-{}.zip",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+
+        let limits = PptxLimits {
+            max_xml_bytes: 1024,
+            max_entry_bytes: 4096,
+            ..PptxLimits::default()
+        };
+        let mut pkg = Package::open(&path.to_string_lossy(), limits).unwrap();
+        let err = pkg.read_text("ppt/presentation.xml").unwrap_err();
+        assert!(matches!(err, QuickLookError::PptxTooLarge));
+        assert_eq!(
+            pkg.total_read, 0,
+            "oversized XML should be rejected before decompression"
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }
