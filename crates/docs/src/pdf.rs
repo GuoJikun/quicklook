@@ -1,11 +1,13 @@
 use pdfium_render::prelude::{PdfPageRenderRotation, *};
-use quicklook_cache::{CacheDir, file_key};
+use quicklook_cache::{CacheDir, ContentHash, cache_key, content_hash, write_atomic};
 use quicklook_error::QuickLookError;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::sync::{Mutex, OnceLock};
 
 const CACHE_DIR: &str = "quicklook_pdf";
+const RENDER_CACHE_VERSION: &[u8] = b"pdf-render-v1";
+const PDFIUM_VERSION: &[u8] = b"pdfium-render-0.9";
 const MAX_CACHED_DOCS: usize = 2;
 
 pub fn normalize_rotation(rotation: u32) -> u32 {
@@ -141,8 +143,8 @@ impl<K: Eq + Hash + Copy, V> Lru<K, V> {
     }
 }
 
-fn doc_cache() -> &'static Mutex<Lru<u64, DocCache>> {
-    static CACHE: OnceLock<Mutex<Lru<u64, DocCache>>> = OnceLock::new();
+fn doc_cache() -> &'static Mutex<Lru<ContentHash, DocCache>> {
+    static CACHE: OnceLock<Mutex<Lru<ContentHash, DocCache>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Lru::new()))
 }
 
@@ -155,10 +157,19 @@ fn with_doc<T>(
     path: &str,
     f: impl FnOnce(&PdfDocument<'static>) -> Result<T, QuickLookError>,
 ) -> Result<T, QuickLookError> {
+    let key = content_hash(path)
+        .map_err(|e| QuickLookError::PdfRendering(format!("计算 PDF 内容摘要失败: {e}")))?;
+    with_doc_by_key(path, key, f)
+}
+
+fn with_doc_by_key<T>(
+    path: &str,
+    key: ContentHash,
+    f: impl FnOnce(&PdfDocument<'static>) -> Result<T, QuickLookError>,
+) -> Result<T, QuickLookError> {
     let mut cache = doc_cache()
         .lock()
         .map_err(|e| QuickLookError::PdfRendering(format!("锁竞争失败: {}", e)))?;
-    let key = file_key(path);
 
     if !cache.contains(key) {
         let pdfium = get_pdfium()?;
@@ -268,13 +279,18 @@ pub fn render_pdf_page(
         .map_err(|e| QuickLookError::PdfRendering(format!("创建缓存目录失败: {}", e)))?;
 
     let normalized_rotation = normalize_rotation(rotation);
-    let cache_path = cache.file_path(format!(
-        "pdf_{:x}_{}_{}_{}.webp",
-        file_key(path),
-        page_index,
-        dpi,
-        normalized_rotation
-    ));
+    let digest = content_hash(path)
+        .map_err(|e| QuickLookError::PdfRendering(format!("计算 PDF 内容摘要失败: {e}")))?;
+    let key = cache_key(&[
+        RENDER_CACHE_VERSION,
+        PDFIUM_VERSION,
+        b"webp",
+        &digest,
+        &page_index.to_le_bytes(),
+        &dpi.to_le_bytes(),
+        &normalized_rotation.to_le_bytes(),
+    ]);
+    let cache_path = cache.file_path(format!("{key}.webp"));
 
     if cache_path.exists()
         && let Ok(img) = image::ImageReader::open(&cache_path)
@@ -291,7 +307,7 @@ pub fn render_pdf_page(
 
     // 只在栅格化阶段持锁；DynamicImage 已持有像素数据，编码/写盘放到锁外，
     // 避免 WebP 编码期间阻塞其它页渲染请求。
-    let (dynamic_image, width, height) = with_doc(path, |doc| {
+    let (dynamic_image, width, height) = with_doc_by_key(path, digest, |doc| {
         let pages = doc.pages();
         let page_count = pages.len();
         if page_index >= page_count as u32 {
@@ -330,12 +346,15 @@ pub fn render_pdf_page(
     })?;
 
     // WebP 无损：相对 PNG 显著减小体积且保持文字清晰（image 0.25 仅有损需额外 libwebp）
-    let mut file = std::fs::File::create(&cache_path)
-        .map_err(|e| QuickLookError::PdfRendering(format!("创建文件失败: {}", e)))?;
-    let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut file);
-    dynamic_image
-        .write_with_encoder(encoder)
-        .map_err(|e| QuickLookError::PdfRendering(format!("保存 WebP 失败: {}", e)))?;
+    let mut encoded = Vec::new();
+    {
+        let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut encoded);
+        dynamic_image
+            .write_with_encoder(encoder)
+            .map_err(|e| QuickLookError::PdfRendering(format!("保存 WebP 失败: {e}")))?;
+    }
+    write_atomic(&cache_path, &encoded)
+        .map_err(|e| QuickLookError::PdfRendering(format!("保存 WebP 失败: {e}")))?;
     log::info!(
         "[pdf] page {} 保存到: {}",
         page_index + 1,

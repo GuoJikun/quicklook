@@ -24,6 +24,16 @@ pub enum QuickLookError {
     #[error("不支持的文档格式: {0}")]
     UnsupportedDocumentFormat(String),
 
+    // ── 演示文稿（PPTX 只读解析） ────────────────
+    #[error("演示文稿解析失败: {0}")]
+    PptxParse(String),
+
+    #[error("演示文稿已加密，暂不支持预览")]
+    PptxEncrypted,
+
+    #[error("演示文稿过大或结构过于复杂，无法预览")]
+    PptxTooLarge,
+
     // ── 3D 模型 ────────────────────────────────────
     #[error("3D 模型解析失败: {0}")]
     ModelParse(String),

@@ -1,4 +1,5 @@
 pub mod pdf;
+pub mod pptx;
 
 use calamine::Reader;
 use quicklook_error::{QuickLookError, Result};
@@ -9,6 +10,7 @@ use std::fs::File;
 pub enum Docs {
     Excel(Vec<DSheet>),
     Docx(String),
+    Pptx(pptx::PptxDeck),
 }
 
 impl Docs {
@@ -25,6 +27,10 @@ impl Docs {
     pub fn docx(file_path: &str) -> Result<Self> {
         // TODO: 解析工作目前由 web 端解析
         Ok(Docs::Docx(file_path.to_string()))
+    }
+
+    pub fn pptx(file_path: &str) -> Result<Self> {
+        Ok(Docs::Pptx(crate::pptx::read_pptx(file_path)?))
     }
 }
 

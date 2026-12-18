@@ -1,15 +1,19 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use quicklook_cache::{CacheDir, file_key};
+use quicklook_cache::{CacheDir, cache_key, content_hash};
 use quicklook_error::QuickLookError;
 
 const CACHE_DIR: &str = "quicklook_images";
+const CACHE_VERSION: &[u8] = b"image-convert-v1";
 
 /// 将 PSD、HEIC/HEIF、JXL 等图片转换为 PNG 并缓存，返回缓存文件路径。
 pub fn convert_to_png(path: &str) -> Result<String, QuickLookError> {
     let cache = CacheDir::new(CACHE_DIR);
     cache.ensure()?;
-    let cache_path = cache.file_path(format!("quicklook_{:x}.png", file_key(path)));
+    let digest = content_hash(path)?;
+    let key = cache_key(&[CACHE_VERSION, b"png", &digest]);
+    let cache_path = cache.file_path(format!("{key}.png"));
 
     if cache_path.exists() {
         log::info!("命中图片缓存: {:?}", cache_path);
@@ -22,11 +26,25 @@ pub fn convert_to_png(path: &str) -> Result<String, QuickLookError> {
         .unwrap_or("")
         .to_lowercase();
 
-    match ext.as_str() {
-        "psd" => psd_to_png(path, &cache_path)?,
-        "heic" | "heif" => heic_to_png(path, &cache_path)?,
-        "jxl" => jxl_to_png(path, &cache_path)?,
-        _ => image_to_png(path, &cache_path)?,
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let tmp_path = cache.file_path(format!(
+        ".{key}.tmp-{}-{}.png",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = match ext.as_str() {
+        "psd" => psd_to_png(path, &tmp_path),
+        "heic" | "heif" => heic_to_png(path, &tmp_path),
+        "jxl" => jxl_to_png(path, &tmp_path),
+        _ => image_to_png(path, &tmp_path),
+    };
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, &cache_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
     }
 
     Ok(cache_path.to_string_lossy().into_owned())

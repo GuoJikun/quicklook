@@ -1,11 +1,12 @@
 use base64::Engine;
 use iepub::prelude::IError;
 use iepub::prelude::*;
+use quicklook_cache::{ContentHash, content_hash};
 use quicklook_error::QuickLookError;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 /// 缓存书籍数量上限（按最近使用淘汰）
 const MAX_CACHED_BOOKS: usize = 3;
@@ -14,11 +15,11 @@ const MAX_CACHED_BOOKS: usize = 3;
 #[derive(Clone)]
 struct CachedBook {
     chapters: Arc<Vec<String>>,
-    mtime: SystemTime,
+    digest: ContentHash,
     last_used: Instant,
 }
 
-/// 章节内容缓存：文件路径 → 章节 HTML 列表 + mtime + 最近使用时间
+/// 章节内容缓存：文件路径 → 章节 HTML 列表 + 内容摘要 + 最近使用时间
 static EPUB_CONTENT_CACHE: LazyLock<Mutex<HashMap<String, CachedBook>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -29,7 +30,7 @@ const MAX_SPINE_CACHE: usize = 16;
 #[derive(Clone)]
 struct SpineCacheEntry {
     file_names: Arc<Vec<String>>,
-    mtime: SystemTime,
+    digest: ContentHash,
     last_used: Instant,
 }
 
@@ -37,23 +38,17 @@ struct SpineCacheEntry {
 static EPUB_SPINE_CACHE: LazyLock<Mutex<HashMap<String, SpineCacheEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn file_mtime(path: &str) -> SystemTime {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH)
-}
-
 /// 获取或加载 epub 的 spine 章节文件名列表（不读章节正文）
 fn get_or_load_spine(path: &str) -> Result<Arc<Vec<String>>, QuickLookError> {
     if !Path::new(path).exists() {
         return Err(QuickLookError::FileNotFound(path.to_string()));
     }
-    let mtime = file_mtime(path);
+    let digest = content_hash(path)?;
 
     if let Ok(mut cache) = EPUB_SPINE_CACHE.lock()
         && let Some(entry) = cache.get_mut(path)
     {
-        if entry.mtime == mtime {
+        if entry.digest == digest {
             entry.last_used = Instant::now();
             return Ok(Arc::clone(&entry.file_names));
         }
@@ -73,7 +68,7 @@ fn get_or_load_spine(path: &str) -> Result<Arc<Vec<String>>, QuickLookError> {
             path.to_string(),
             SpineCacheEntry {
                 file_names: Arc::clone(&file_names),
-                mtime,
+                digest,
                 last_used: Instant::now(),
             },
         );
@@ -93,13 +88,13 @@ fn get_or_load_spine(path: &str) -> Result<Arc<Vec<String>>, QuickLookError> {
 }
 
 /// 写入 spine 缓存（preload 后同步，避免下次链接再打开文件）
-fn store_spine(path: &str, file_names: Arc<Vec<String>>, mtime: SystemTime) {
+fn store_spine(path: &str, file_names: Arc<Vec<String>>, digest: ContentHash) {
     if let Ok(mut cache) = EPUB_SPINE_CACHE.lock() {
         cache.insert(
             path.to_string(),
             SpineCacheEntry {
                 file_names,
-                mtime,
+                digest,
                 last_used: Instant::now(),
             },
         );
@@ -646,13 +641,13 @@ fn preload_chapters(path: &str, book: &mut EpubBook) -> Result<Arc<Vec<String>>,
         contents.push(html);
     }
 
-    // 获取文件修改时间，写入缓存时一并存储
-    let mtime = file_mtime(path);
+    // 计算文件内容摘要，写入缓存时一并存储
+    let digest = content_hash(path)?;
 
     let chapters = Arc::new(contents);
 
     // 同步 spine 缓存，供 resolve_epub_link 直接使用
-    store_spine(path, Arc::new(chapter_files), mtime);
+    store_spine(path, Arc::new(chapter_files), digest);
 
     // 写入缓存（共享 Arc，不 clone 底层字符串）
     if let Ok(mut cache) = EPUB_CONTENT_CACHE.lock() {
@@ -661,7 +656,7 @@ fn preload_chapters(path: &str, book: &mut EpubBook) -> Result<Arc<Vec<String>>,
             path.to_string(),
             CachedBook {
                 chapters: Arc::clone(&chapters),
-                mtime,
+                digest,
                 last_used: Instant::now(),
             },
         );
@@ -686,20 +681,20 @@ fn insert_with_eviction(map: &mut HashMap<String, CachedBook>, key: String, entr
     }
 }
 
-/// 从缓存中读取章节内容，校验文件修改时间确保缓存有效
+/// 从缓存中读取章节内容，校验文件内容摘要确保缓存有效
 fn get_cached_chapter(path: &str, chapter_index: usize) -> Option<String> {
     let mut cache = EPUB_CONTENT_CACHE.lock().ok()?;
 
-    // 校验文件修改时间：如果文件已被修改，缓存失效
-    let current_mtime = file_mtime(path);
+    // 校验文件内容摘要：如果文件已被修改，缓存失效
+    let current_digest = content_hash(path).ok()?;
 
     let expired = match cache.get(path) {
-        Some(entry) if current_mtime != entry.mtime => true,
+        Some(entry) if current_digest != entry.digest => true,
         Some(_) => false,
         None => return None,
     };
     if expired {
-        log::info!("[epub] 缓存已过期 (mtime 变化), path={}", path);
+        log::info!("[epub] 缓存已过期 (内容变化), path={}", path);
         cache.remove(path);
         return None;
     }

@@ -208,7 +208,7 @@ static FILE_TYPE_MAPPING: LazyLock<HashMap<&'static str, &'static str>> = LazyLo
         ("ods", "Doc"),
         ("csv", "Doc"),
         // ("ppt", "Doc"),
-        // ("pptx", "Doc"),
+        ("pptx", "Doc"),
         // 字体文件
         ("ttf", "Font"),
         ("otf", "Font"),

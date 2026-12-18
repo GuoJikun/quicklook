@@ -14,5 +14,6 @@ name = "quicklook_cache"
 crate-type = ["rlib"]
 
 [dependencies]
+blake3 = "1"
 log = { workspace = true }
 quicklook-error = { workspace = true }

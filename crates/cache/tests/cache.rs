@@ -1,4 +1,4 @@
-use quicklook_cache::{CacheDir, file_key};
+use quicklook_cache::{CacheDir, cache_key, content_hash, write_atomic};
 use std::path::PathBuf;
 
 fn unique_root(name: &str) -> PathBuf {
@@ -47,10 +47,10 @@ fn clear_dirs_with_prefix_only_removes_matching_dirs() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// ---------- file_key ----------
+// ---------- content_hash / cache_key ----------
 
 #[test]
-fn file_key_is_deterministic() {
+fn content_hash_is_deterministic() {
     let root = unique_root("det");
     let cache = CacheDir::with_root(&root, "files");
     cache.ensure().unwrap();
@@ -58,22 +58,24 @@ fn file_key_is_deterministic() {
     std::fs::write(&file, b"same content").unwrap();
 
     let path = file.to_string_lossy();
-    assert_eq!(file_key(path.as_ref()), file_key(path.as_ref()));
+    let first = content_hash(path.as_ref()).unwrap();
+    let second = content_hash(path.as_ref()).unwrap();
+    assert_eq!(first, second);
 
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn file_key_changes_with_file_content() {
+fn content_hash_changes_with_file_content() {
     let root = unique_root("key");
     let cache = CacheDir::with_root(&root, "files");
     cache.ensure().unwrap();
     let file = cache.file_path("source.txt");
 
     std::fs::write(&file, b"a").unwrap();
-    let first = file_key(file.to_string_lossy().as_ref());
+    let first = content_hash(file.to_string_lossy().as_ref()).unwrap();
     std::fs::write(&file, b"changed content").unwrap();
-    let second = file_key(file.to_string_lossy().as_ref());
+    let second = content_hash(file.to_string_lossy().as_ref()).unwrap();
 
     assert_ne!(first, second);
 
@@ -81,7 +83,30 @@ fn file_key_changes_with_file_content() {
 }
 
 #[test]
-fn file_key_differs_for_different_paths_with_same_content() {
+fn content_hash_changes_with_same_size_and_mtime() {
+    let root = unique_root("same-meta");
+    let cache = CacheDir::with_root(&root, "files");
+    cache.ensure().unwrap();
+    let file = cache.file_path("source.txt");
+    std::fs::write(&file, b"aaaa").unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let path = file.to_string_lossy().to_string();
+
+    let first = content_hash(&path).unwrap();
+    std::fs::write(&file, b"bbbb").unwrap();
+    let handle = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    handle.set_modified(modified).unwrap();
+    drop(handle);
+    let second = content_hash(&path).unwrap();
+
+    assert_eq!(std::fs::metadata(&file).unwrap().len(), 4);
+    assert_ne!(first, second);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn content_hash_is_content_addressed_across_paths() {
     let root = unique_root("path");
     let cache = CacheDir::with_root(&root, "files");
     cache.ensure().unwrap();
@@ -90,20 +115,44 @@ fn file_key_differs_for_different_paths_with_same_content() {
     std::fs::write(&a, b"same").unwrap();
     std::fs::write(&b, b"same").unwrap();
 
-    assert_ne!(
-        file_key(a.to_string_lossy().as_ref()),
-        file_key(b.to_string_lossy().as_ref())
+    assert_eq!(
+        content_hash(a.to_string_lossy().as_ref()).unwrap(),
+        content_hash(b.to_string_lossy().as_ref()).unwrap()
     );
 
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn file_key_does_not_panic_for_missing_file() {
+fn content_hash_errors_for_missing_file() {
     let missing = std::env::temp_dir().join("quicklook-cache-test-definitely-missing.txt");
     assert!(!missing.exists());
+    assert!(content_hash(missing.to_string_lossy().as_ref()).is_err());
+}
 
-    // 不存在的文件退化为仅按路径哈希，且结果稳定
-    let path = missing.to_string_lossy();
-    assert_eq!(file_key(path.as_ref()), file_key(path.as_ref()));
+#[test]
+fn cache_key_avoids_concatenation_ambiguity() {
+    assert_ne!(cache_key(&[b"ab", b"c"]), cache_key(&[b"a", b"bc"]));
+    assert_eq!(cache_key(&[b"v1", b"data"]), cache_key(&[b"v1", b"data"]));
+    assert_ne!(cache_key(&[b"v1", b"data"]), cache_key(&[b"v2", b"data"]));
+}
+
+#[test]
+fn write_atomic_writes_and_replaces_file() {
+    let root = unique_root("atomic");
+    let cache = CacheDir::with_root(&root, "files");
+    let target = cache.file_path("result.bin");
+
+    write_atomic(&target, b"first").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"first");
+
+    write_atomic(&target, b"second").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"second");
+    assert_eq!(
+        std::fs::read_dir(cache.path()).unwrap().count(),
+        1,
+        "temporary files should be renamed away"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }
