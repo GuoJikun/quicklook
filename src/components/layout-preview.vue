@@ -44,6 +44,8 @@ const props = defineProps<Props>()
     background-color: var(--color-window-bg);
 
     &-toolbar {
+        position: relative;
+        z-index: 2;
         flex: none;
         height: var(--layout-toolbar-h);
         display: flex;
@@ -53,12 +55,24 @@ const props = defineProps<Props>()
         /* 命令栏高度固定，任何一处折行都会顶破容器并溢出到内容区 */
         overflow: hidden;
         white-space: nowrap;
+        /* 独立合成层：命令栏按钮的 hover/active 过渡只重绘按钮区域，
+           不牵连下方内容区（尤其是 PPTX 这类很重的 SVG 页面） */
+        transform: translateZ(0);
+    }
+
+    /* 标题行同理，与内容区双层隔离 */
+    :deep(.layout-header) {
+        position: relative;
+        z-index: 2;
+        transform: translateZ(0);
     }
 
     &-body {
         flex: 1;
         min-height: 0;
         position: relative;
+        z-index: 0;
+        isolation: isolate;
         display: flex;
         justify-content: center;
         align-items: center;
