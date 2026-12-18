@@ -18,10 +18,11 @@
 - [regex](https://github.com/rust-lang/regex) — 正则表达式
 - [urlencoding](https://github.com/bt/rust_urlencoding) — URL 编码
 - [chrono](https://github.com/chronotope/chrono) — 时间日期处理
+- [blake3](https://github.com/BLAKE3-team/BLAKE3) — BLAKE3 内容摘要（内容寻址缓存）
 
-**压缩与归档（crates/archive）**
+**压缩与归档（crates/archive / crates/docs）**
 
-- [zip](https://github.com/zip-rs/zip) — ZIP 格式
+- [zip](https://github.com/zip-rs/zip) — ZIP 格式（归档与 PPTX/Office 容器）
 - [tar](https://github.com/alexcrichton/tar-rs) — TAR 归档
 - [flate2](https://github.com/rust-lang/flate2-rs) — gzip / zlib 压缩
 - [bzip2](https://github.com/alexcrichton/bzip2-rs) — bzip2 压缩
@@ -42,6 +43,8 @@
 
 - [calamine](https://github.com/tafia/calamine) — Excel 文件解析
 - [csv](https://github.com/BurntSushi/rust-csv) — CSV 文件解析
+- [roxmltree](https://github.com/RazrFalcon/roxmltree) — OOXML XML 只读解析（PPTX）
+- [emf-core](https://github.com/mythrnr/emf-rs) — EMF 解析与 SVG 转换（PPTX 矢量图）
 
 **电子书解析（crates/book）**
 

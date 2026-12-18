@@ -18,7 +18,7 @@ Windows 文件快速预览工具 —— 在资源管理器里选中文件，按�
 
 - **代码 / 文本**：Shiki 语法高亮，行号、自动换行、字号调节、一键复制，并识别语言
 - **Markdown**：目录抽屉、预览与源码切换、字号调节、复制全文，正文按阅读列宽排版
-- **文档**：PDF（pdfium 渲染，支持目录、缩放、旋转、页码跳转）、DOCX、Excel / CSV（多工作表）
+- **文档**：PDF（pdfium 渲染，支持目录、缩放、旋转、页码跳转）、DOCX、PPTX（幻灯片导航、备注、缩放，自研 OOXML 解析与 SVG 渲染）、Excel / CSV（多工作表）
 - **图片**：缩放、旋转、适应窗口、1:1、全屏，双击在适应窗口与实际大小间切换；PSD / HEIC / JXL 自动转码
 - **视频**：xgplayer 播放，内置 ffmpeg 对不兼容编码自动转码为 HLS 后播放
 - **音频**：沉浸式单窗口界面，封面 + LRC 歌词同步
@@ -40,7 +40,7 @@ Windows 文件快速预览工具 —— 在资源管理器里选中文件，按�
 | 类型 | 数量 | 扩展名 |
 | --- | ---: | --- |
 | Markdown | 2 | `markdown` `md` |
-| 文档 | 10 | `docx` `xls` `xlsx` `xlsm` `xlsb` `xla` `xlam` `ods` `csv` `pdf` |
+| 文档 | 11 | `docx` `pptx` `xls` `xlsx` `xlsm` `xlsb` `xla` `xlam` `ods` `csv` `pdf` |
 | 代码 | 50 | `txt` `cpp` `js` `mjs` `cjs` `ts` `mts` `tsx` `rs` `py` `java` `html` `css` `scss` `sass` `less` `styl` `c` `cs` `go` `vue` `svelte` `astro` `jsx` `json` `yml` `yaml` `toml` `bat` `ps1` `ini` `swift` `kt` `php` `h` `xml` `sql` `pug` `lua` `r` `d` `vb` `pas` `scala` `dart` `rb` `m` `log` `bash` `zig` |
 | 图片 | 21 | `jpg` `jpeg` `png` `gif` `webp` `bmp` `ico` `svg` `apng` `psd` `tiff` `tif` `tga` `pbm` `pgm` `ppm` `qoi` `exr` `heic` `heif` `jxl` |
 | 视频 | 11 | `mp4` `webm` `mkv` `avi` `mov` `wmv` `mpg` `mpeg` `m4v` `3gp` `3g2` |
@@ -162,11 +162,11 @@ quicklook/
 ├── crates/              # Rust 工作空间
 │   ├── archive/         # 压缩包解析
 │   ├── book/            # EPUB 解析
-│   ├── docs/            # Excel / DOCX / PDF 解析与渲染
+│   ├── docs/            # Excel / DOCX / PPTX / PDF 解析与渲染
 │   ├── image/           # PSD / HEIC / JXL 转码
 │   ├── video/           # FFmpeg 视频转码
 │   ├── audio/           # 音频元数据与 LRC 解析
-│   ├── cache/           # 临时缓存管理
+│   ├── cache/           # BLAKE3 内容寻址缓存与原子写入
 │   └── error/           # 统一错误类型
 ├── design/              # 设计基准与界面原型
 └── scripts/             # ffmpeg 构建脚本

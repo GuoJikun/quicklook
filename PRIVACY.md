@@ -27,7 +27,7 @@ Depending on the file type, QuickLook may read:
 * Text content
 * Images
 * PDF documents
-* Office documents
+* Office documents (including DOCX, Excel, and PPTX)
 * Video and audio files
 * Archive files
 * Other supported document formats
@@ -334,7 +334,7 @@ QuickLook 可能会访问和处理您选择进行预览的文件内容。
 * 文本内容
 * 图片
 * PDF 文档
-* Office 文档
+* Office 文档（包括 DOCX、Excel 与 PPTX）
 * 视频和音频文件
 * 压缩文件
 * 其他受支持的文档格式

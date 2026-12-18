@@ -15,7 +15,7 @@ QuickLook (Windows 文件快速预览工具, macOS Quick Look 风格)
     ├── crates/book/    → quicklook-book (epub 电子书解析)
     ├── crates/docs/    → quicklook-docs (文档解析)
     ├── crates/error/    → quicklook-error (统一错误类型)
-    ├── crates/cache/    → quicklook-cache (临时缓存目录/hash/清理)
+    ├── crates/cache/    → quicklook-cache (BLAKE3 内容摘要/缓存目录/原子写入/清理)
     ├── crates/audio/    → quicklook-audio (音频元数据 + LRC)
     ├── crates/image/    → quicklook-image (图片格式转换)
     └── crates/video/    → quicklook-video (FFmpeg 视频转换)
@@ -56,11 +56,13 @@ E:/private/Rust/quicklook/
 │           ├── book.vue           # epub 电子书阅读
 │           ├── archive.vue        # 压缩包目录树
 │           ├── model.vue          # 3D 模型预览 (Three.js)
-│           ├── document.vue       # Excel/CSV/DOCX/PDF 渲染
+│           ├── document.vue       # Excel/CSV/DOCX/PPTX/PDF 渲染
 │           ├── not-support.vue    # 不支持提示
 │           └── components/
 │               ├── preview-image.vue
-│               └── pdf-viewer.vue
+│               ├── pdf-viewer.vue
+│               ├── pptx-viewer.vue # PPTX SVG + foreignObject 渲染
+│               └── pptx-types.ts
 ├── src-tauri/                     # Rust 后端
 │   ├── Cargo.toml                 # 依赖配置
 │   ├── tauri.conf.json            # Tauri 应用配置
@@ -99,12 +101,12 @@ E:/private/Rust/quicklook/
 │       │   ├── route.rs           # 文件类型 → 前端路由
 │       │   └── window.rs          # 创建/导航预览窗口
 │       └── utils/
-│           └── mod.rs             # File 结构体 + FILE_TYPE_MAPPING (145 个生效扩展名)
+│           └── mod.rs             # File 结构体 + FILE_TYPE_MAPPING (149 个生效扩展名)
 ├── crates/
 │   ├── error/                     # quicklook-error
 │   │   └── src/lib.rs             # QuickLookError 统一错误类型
 │   ├── cache/                     # quicklook-cache
-│   │   └── src/lib.rs             # CacheDir / file_key / 缓存清理
+│   │   └── src/lib.rs             # CacheDir / BLAKE3 content_hash / write_atomic / 缓存清理
 │   ├── audio/                     # quicklook-audio
 │   │   └── src/lib.rs             # MusicInfo, read_music_info(), Lrc, parse_lrc()
 │   ├── image/                     # quicklook-image
@@ -115,8 +117,9 @@ E:/private/Rust/quicklook/
 │   │   ├── src/lib.rs             # Extract, build_tree(), list_archive_tree()
 │   │   └── src/extractors/        # zip, tar, gz, bz2, xz, zst, 7z, rar, cpio, ar
 │   ├── docs/                      # quicklook-docs
-│   │   ├── src/lib.rs             # Docs enum (Excel/Docx 两个 variant，CSV 解析归入 Excel)
-│   │   └── src/pdf.rs             # pdfium 渲染 (render_pdf_page 等)
+│   │   ├── src/lib.rs             # Docs enum (Excel/Docx/Pptx，CSV 解析归入 Excel)
+│   │   ├── src/pdf.rs             # pdfium 渲染 (render_pdf_page 等)
+│   │   └── src/pptx/              # PPTX 只读解析：OPC/XML、主题、文本、几何、表格、图片填充与效果
 │   └── book/                      # quicklook-book
 │       └── src/epub.rs            # epub 解析 (章节/目录/HTML)
 ├── .github/workflows/
@@ -180,7 +183,7 @@ error.rs (统一错误类型: QuickLookError)
 |------|------|----------|----------|----------|
 | `archive` | FE → BE | archive.vue | `commands/archive.rs` | quicklook-archive (多格式) |
 | `archive_is_password_protected` | FE → BE | archive.vue | `commands/archive.rs` | quicklook-archive (zip/7z/rar) |
-| `document` | FE → BE | document.vue | `commands/document.rs` | quicklook-docs (Excel/CSV/DOCX) |
+| `document` | FE → BE | document.vue | `commands/document.rs` | quicklook-docs (Excel/CSV/DOCX/PPTX) |
 | `get_epub_info` | FE → BE | book.vue | `commands/book.rs` | quicklook-book::epub |
 | `get_epub_chapter` | FE → BE | book.vue | `commands/book.rs` | quicklook-book::epub |
 | `resolve_epub_link` | FE → BE | book.vue | `commands/book.rs` | quicklook-book::epub |
@@ -224,7 +227,7 @@ window.rs: PreviewFile::preview_file()
         │     └── 或 IUIAutomation (对话框)
         │
         │  2. get_file_info(path, customExts)
-        │     └── FILE_TYPE_MAPPING (145 个生效扩展名)
+        │     └── FILE_TYPE_MAPPING (149 个生效扩展名)
         │     └── detect_language_no_ext() (无扩展名文件)
         │     └── 返回 File { file_type, path, extension, size, last_modified, name }
         │
@@ -264,20 +267,21 @@ window.rs: PreviewFile::preview_file()
         └── Document:
               ├── PDF:    invoke('render_pdf_page' / 'get_pdf_page_sizes' / 'get_pdf_outline') → pdf-viewer
               ├── Excel: invoke('document') → Handsontable
-              └── DOCX:  readFile(path) → docx-preview.renderAsync()
+              ├── DOCX:  readFile(path) → docx-preview.renderAsync()
+              └── PPTX:  invoke('document') → PptxViewer（幻灯片导航/备注/缩放，自研 OOXML 解析 + SVG 渲染）
 ```
 
 ## 文件分类映射 (utils/mod.rs)
 
 ```
-FILE_TYPE_MAPPING（145 个生效扩展名；doc/ppt/pptx 与 exe/dmg/deb/rpm/apk/appimage 共 9 项已注释）
+FILE_TYPE_MAPPING（149 个生效扩展名；doc/ppt 与 exe/dmg/deb/rpm/apk/appimage 共 8 项已注释）
 
 Markdown  : md, markdown
-Doc       : docx, xls, xlsx, xlsm, xlsb, xla, xlam, ods, csv, pdf
+Doc       : docx, pptx, xls, xlsx, xlsm, xlsb, xla, xlam, ods, csv, pdf
 Image     : jpg, jpeg, png, gif, webp, bmp, ico, svg, apng
             psd, tiff, tif, tga, pbm, pgm, ppm, qoi, exr, heic, heif, jxl
 Video     : mp4, webm, mkv, avi, mov, wmv, mpg, mpeg, m4v, 3gp, 3g2
-Audio     : mp3, ogg, m4a
+Audio     : mp3, ogg, m4a, wav, flac, opus
 Book      : epub
 Font      : ttf, otf, woff2, woff
 Archive   : zip, 7z, rar, tar, gz, tgz, bz2, tbz2, xz, txz, zst, tzst
@@ -311,7 +315,7 @@ Model3D   : gltf, glb, stl, obj, ply, fbx, 3mf, dae, 3ds, amf, wrl, lwo, lws
 | `/preview/book` | BookSupport | epub 电子书阅读 |
 | `/preview/archive` | ArchiveSupport | 压缩包目录树 |
 | `/preview/model` | ModelSupport | 3D 模型预览 (Three.js) |
-| `/preview/document` | DocumentSupport | Excel/CSV/DOCX/PDF（PDF 走 document.vue 内嵌 PdfViewer，无独立路由） |
+| `/preview/document` | DocumentSupport | Excel/CSV/DOCX/PPTX/PDF（PDF 走 document.vue 内嵌 PdfViewer，无独立路由） |
 | `/settings` | Settings | 设置页面 |
 | `/upgrade` | Upgrade | 更新管理 |
 
@@ -338,7 +342,8 @@ App.vue
     │       │   └── Document:
     │       │       ├── PDF:   PdfViewer (后端 pdfium 渲染 → canvas)
     │       │       ├── Excel: ExcelView (Handsontable + 多 sheet 标签页)
-    │       │       └── DOCX:  <div ref="docxContainer">
+    │       │       ├── DOCX:  <div ref="docxContainer">
+    │       │       └── PPTX:  PptxViewer (后端解析模型 → SVG + foreignObject 渲染)
     │       └── Footer (文件类型, 扩展名, 格式化大小)
     │
     ├── /settings → Settings
@@ -414,6 +419,7 @@ Cargo workspace (resolver = "2")
 │   └── serde (workspace)
 │
 ├── quicklook-cache (crates/cache/)
+│   ├── blake3 (BLAKE3 内容摘要)
 │   ├── quicklook-error (workspace)
 │   └── log (workspace)
 │
@@ -451,9 +457,11 @@ Cargo workspace (resolver = "2")
 │   ├── serde + log + image (workspace)
 │   ├── calamine (Excel: .xls/.xlsx/.xlsb/.ods)
 │   ├── csv (CSV 解析)
-│   ├── quicklook-cache (workspace, PDF 页缓存)
-│   └── pdfium-render (PDF 渲染为 WebP，运行时加载 pdfium.dll)
-│       └── 内存文档缓存: file_key + LRU(2)；Pdfium 非线程安全，调用全局串行
+│   ├── quicklook-cache (workspace, PDF/PPTX 缓存)
+│   ├── pdfium-render (PDF 渲染为 WebP，运行时加载 pdfium.dll)
+│   │   └── 内存文档缓存: content_hash + LRU(2)；Pdfium 非线程安全，调用全局串行
+│   └── PPTX 解析: zip + roxmltree (OOXML) + emf-core (EMF/WMF → SVG)
+│       └── 媒体缓存: %TEMP%/quicklook_pptx/<source_digest>/（EMF/TIFF 转换 + 内容寻址）
 │
 └── quicklook-book (crates/book/)
     ├── iepub 1.3.6 (EPUB 解析: 章节/目录/HTML)
@@ -475,6 +483,7 @@ Cargo workspace (resolver = "2")
 ├── handsontable (Excel 表格)
 ├── docx-preview (DOCX 渲染)
 ├── PDF 由后端渲染: 无 pdfjs-dist / leafer-ui（invoke render_pdf_page → canvas）
+├── PPTX 自研渲染: 后端 OOXML 解析模型 + 前端 SVG/foreignObject（无第三方 PPTX 引擎）
 ├── xgplayer 3.x + xgplayer-hls (视频播放)
 ├── three (3D 模型)
 ├── @sentry/vue (错误监控)
