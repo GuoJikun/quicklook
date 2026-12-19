@@ -17,6 +17,7 @@
        拆成两个语义变量而不是在组件里各写一条 html.mica 规则：scoped 样式里的
        :global() 带后代选择器会被编译器丢掉后半段，只能靠变量在根上分叉。 */
     --color-card-bg: var(--color-surface);
+    --color-layer-bg: var(--color-surface);
     --color-dialog-bg: var(--color-surface);
     --color-text-primary: #1a1a1a;
     --color-text-secondary: #555555;
@@ -166,14 +167,16 @@ html.mica {
        曾按「半透明 surface」留 88% / 94% 不透明度，结果材质只透出 6%–12%，
        与关掉材质时的纯色底肉眼无差，开关看起来完全没生效。 */
     --color-dialog-bg: transparent;
-    /* 卡片让出一点底色：不透明底会把窗口里最能看见材质的地方压成空白，
-       留 78% 的不透明度既透得出材质，也保得住文字对比度。 */
-    --color-card-bg: color-mix(in srgb, var(--color-surface) 78%, transparent);
+    /* 分层材质对齐 WinUI：材质在最底层，导航栏（layer）与卡片再薄薄叠一层，
+       而不是用高不透明度的底色把材质压住。浅色取 70% surface，材质仍清晰可见。 */
+    --color-layer-bg: color-mix(in srgb, var(--color-surface) 70%, transparent);
+    --color-card-bg: color-mix(in srgb, var(--color-surface) 70%, transparent);
 }
 
-/* 暗色下卡片更实一点：材质的暗版本身已经很接近 --color-surface，再透太多只会
-   让文字压在材质纹理上，读数变差；万一遇到不认沉浸式深色标志的第三方主题，
-   更实的卡片也还能兜住对比度。 */
+/* 暗色下对齐 WinUI 的 CardBackgroundFillColorDefault：卡片只是极淡的白色叠加
+   （约 5%），层次交给描边与 hover 底，材质本身才看得出来。此前 88% surface
+   只透出 12%，暗色材质几乎被卡片完全盖住。 */
 html.dark.mica {
-    --color-card-bg: color-mix(in srgb, var(--color-surface) 88%, transparent);
+    --color-layer-bg: rgba(255, 255, 255, 0.04);
+    --color-card-bg: rgba(255, 255, 255, 0.05);
 }

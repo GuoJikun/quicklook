@@ -25,10 +25,10 @@
         width: 220px;
         height: 100%;
         padding: 6px 8px 16px 10px;
-        background: color-mix(in srgb, var(--color-bg) 94%, transparent);
-        backdrop-filter: blur(14px);
+        /* 与设置页导航栏同一套材质分层：开启 Mica 时由 layer 叠在窗口底上，
+           不再铺 94% 的 --color-bg（会把浅色材质压成一条实色竖栏） */
+        background: var(--color-layer-bg);
         border-right: 1px solid var(--color-divider);
-        box-shadow: 8px 0 18px -10px rgba(0, 0, 0, 0.22);
     }
 
     &-toc-empty {

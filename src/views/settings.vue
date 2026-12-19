@@ -839,9 +839,9 @@ onUnmounted(() => {
     flex-direction: column;
     gap: 2px;
     overflow: auto;
-    background: color-mix(in srgb, var(--color-surface) 60%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    /* 左栏用轻量 layer 叠在窗口底上：开启 Mica 时直接由材质承托，
+       不再叠额外 backdrop-filter 模糊（Win11 系统设置也不需要） */
+    background: var(--color-layer-bg);
     border-right: 1px solid var(--color-divider);
 
     &::-webkit-scrollbar {

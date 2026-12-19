@@ -1,7 +1,7 @@
 /* ==== PDF 预览的命令栏控件与目录抽屉 ====
    从 document.vue 的 scoped 样式抽出，与 md-doc.scss 同一模式：
    1. 类名统一带 pdf- 前缀，作为全局样式不会与其它预览类型冲突；
-   2. 规格与 Markdown 抽屉保持一致（220px、94% 底 + blur、右缘发丝线）；
+   2. 规格与 Markdown 抽屉保持一致（220px、layer 半透明底、右缘发丝线）；
    3. 颜色只用 --color-* / --font-* / --radius-* 变量，不新增硬编码色值。 */
 
 /* ---------- 页码输入框：--control-sm 数值胶囊内的可编辑数字 ---------- */
@@ -51,10 +51,9 @@
     height: 100%;
     padding: 6px 8px 16px 10px;
     box-sizing: border-box;
-    background: color-mix(in srgb, var(--color-bg) 94%, transparent);
-    backdrop-filter: blur(14px);
+    /* 与设置页导航栏同一套材质分层，开启 Mica 时由 layer 透出材质 */
+    background: var(--color-layer-bg);
     border-right: 1px solid var(--color-divider);
-    box-shadow: 8px 0 18px -10px rgba(0, 0, 0, 0.22);
 }
 
 .pdf-toc-empty {

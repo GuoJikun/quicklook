@@ -31,9 +31,10 @@ const props = defineProps<Props>()
 
 <style scoped lang="scss">
 /* 三层结构：标题行 32 → 命令栏 44 → 内容 1fr（两层高度都取 --layout-*-h）。
-   标题行与命令栏不铺底色，窗口底色（开启 Mica 时即材质本身）直接透上来；
-   内容区仍保留纯色底，图片、文档这类对底色敏感的内容不受材质影响。
-   视觉衔接靠留白与控件本身的圆角，与音频预览保持同一套语言。 */
+   三层都不额外铺实色底：窗口底色（开启 Mica 时即材质本身）贯穿整窗透上来。
+   需要承载内容的元素（文档纸张、PPT 画布、字体样张卡片、模型舞台）各自保留
+   不透明表面；只做容器/排版的页面直接浮在材质上，与设置页、更新窗口一致。
+   视觉衔接靠留白与控件本身的圆角。 */
 .preview {
     width: 100vw;
     height: 100vh;
@@ -77,8 +78,8 @@ const props = defineProps<Props>()
         justify-content: center;
         align-items: center;
         overflow: hidden;
-        /* 内容区不参与材质：这里是看得最久的一块，纯色底保证图片与文字的可读性 */
-        background-color: var(--color-bg);
+        /* 内容区也交给窗口底：开启 Mica 时材质贯穿整窗，关闭时仍是不透明的 --color-bg */
+        background-color: var(--color-window-bg);
 
         /* loading 蒙版跟随主题，避免暗色下闪一片浅灰 */
         :deep(.el-loading-mask) {

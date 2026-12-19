@@ -259,7 +259,8 @@ defineExpose({
     align-items: center;
     align-content: center;
     padding: 4px 16px 16px;
-    background-color: var(--color-bg);
+    /* 图片四周的留白区交给窗口底（开启 Mica 时为材质）；图片本身不透明 */
+    background-color: var(--color-window-bg);
     position: relative;
     overflow: hidden; // 防止视觉溢出
 

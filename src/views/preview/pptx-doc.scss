@@ -59,10 +59,9 @@
     padding: 10px 12px;
     box-sizing: border-box;
     overflow-y: auto;
-    background: color-mix(in srgb, var(--color-bg) 94%, transparent);
-    backdrop-filter: blur(14px);
+    /* 与设置页导航栏同一套材质分层，开启 Mica 时由 layer 透出材质 */
+    background: var(--color-layer-bg);
     border-left: 1px solid var(--color-divider);
-    box-shadow: -8px 0 18px -10px rgba(0, 0, 0, 0.18);
     font-size: var(--font-xs);
     line-height: 1.6;
     color: var(--color-text-secondary);
@@ -85,10 +84,9 @@
     height: 100%;
     padding: 6px 8px 16px 10px;
     box-sizing: border-box;
-    background: color-mix(in srgb, var(--color-bg) 94%, transparent);
-    backdrop-filter: blur(14px);
+    /* 与设置页导航栏同一套材质分层，开启 Mica 时由 layer 透出材质 */
+    background: var(--color-layer-bg);
     border-right: 1px solid var(--color-divider);
-    box-shadow: 8px 0 18px -10px rgba(0, 0, 0, 0.22);
 }
 
 .pptx-toc-empty {

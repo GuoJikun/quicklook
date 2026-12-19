@@ -319,7 +319,8 @@ defineExpose({
     height: 100%;
     overflow: auto;
     display: flex;
-    background: var(--color-bg);
+    /* 幻灯片四周的舞台底交给窗口底（开启 Mica 时为材质）；幻灯片本身不透明 */
+    background: var(--color-window-bg);
 }
 
 .pptx-stage {

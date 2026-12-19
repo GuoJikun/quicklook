@@ -37,7 +37,9 @@ body {
     font-size: 1.4rem;
     font-weight: 400;
     color: var(--vp-c-text-1);
-    background-color: var(--vp-c-bg);
+    /* 不铺 VitePress 的 --vp-c-bg：这是从文档站拷来的全局 body 底色，
+       会覆盖应用窗口底（开启 Mica 时是透明），把材质整块盖住。
+       窗口底色统一由 assets/base.css 的 --color-window-bg 决定。 */
     font-synthesis: style;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;

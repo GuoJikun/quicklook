@@ -582,7 +582,8 @@ defineExpose({ zoomIn, zoomOut, fitWidth, refit, rotate, goToPage })
         height: 100%;
         padding: 12px;
         box-sizing: border-box;
-        background-color: var(--color-bg);
+        /* 页面之间的留白区交给窗口底（开启 Mica 时为材质）；PDF 纸张仍是白底 */
+        background-color: var(--color-window-bg);
     }
 
     &-pages {

@@ -5,6 +5,10 @@
 **更新内容**
 
 * fix(window): 修复更新窗口开启 Mica 材质时材质几乎不透出、开关切换无可见变化的问题
+* style(window): 对齐 Windows 11 材质分层，设置页卡片改为低透明度叠加并移除导航栏额外模糊，暗色下材质不再被卡片盖住
+* style(preview): 预览窗口内容区交给窗口底，Mica 贯穿整窗（图片、PDF、PPTX 留白区同步透出材质），内容载体仍保留不透明表面
+* fix(md): 移除 Markdown 查看器全局 body 底色，避免覆盖窗口透明底导致 Mica 材质被盖住
+* style(preview): Markdown / PDF / PPTX 目录与备注侧栏改用统一 layer 半透明底并移除多余模糊与阴影，与设置页导航栏对齐
 
 ## v1.2.1 (2026-12-18)
 
