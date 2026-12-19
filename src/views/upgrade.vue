@@ -343,7 +343,7 @@ onUnmounted(() => {
 <style scoped lang="scss">
 /* 整窗 surface：客户区不留灰边，圆角与描边由系统窗口绘制。
    这一页是对话框形态，不是「页面里放一张卡片」；开启 Mica 时 --color-dialog-bg
-   转为半透明，材质透上来更接近 Win11 的对话框。 */
+   转为透明，整窗直接透出 DWM 材质，更接近 Win11 的对话框。 */
 .uq-page {
     height: 100vh;
     box-sizing: border-box;

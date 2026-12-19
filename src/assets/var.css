@@ -162,10 +162,13 @@ html.dark {
    CSS 这边不必再分叉 —— 浅色 / 深色两套 --color-surface 会自动决定半透明的深浅。 */
 html.mica {
     --color-window-bg: transparent;
-    /* 卡片与对话框让出一点底色：不透明底会把窗口里最能看见材质的地方压成空白，
-       留 78% / 88% 的不透明度既透得出材质，也保得住文字对比度。 */
+    /* 对话框（更新窗口）整窗铺的就是这层底：必须完全透明，材质才透得上来。
+       曾按「半透明 surface」留 88% / 94% 不透明度，结果材质只透出 6%–12%，
+       与关掉材质时的纯色底肉眼无差，开关看起来完全没生效。 */
+    --color-dialog-bg: transparent;
+    /* 卡片让出一点底色：不透明底会把窗口里最能看见材质的地方压成空白，
+       留 78% 的不透明度既透得出材质，也保得住文字对比度。 */
     --color-card-bg: color-mix(in srgb, var(--color-surface) 78%, transparent);
-    --color-dialog-bg: color-mix(in srgb, var(--color-surface) 88%, transparent);
 }
 
 /* 暗色下卡片更实一点：材质的暗版本身已经很接近 --color-surface，再透太多只会
@@ -173,5 +176,4 @@ html.mica {
    更实的卡片也还能兜住对比度。 */
 html.dark.mica {
     --color-card-bg: color-mix(in srgb, var(--color-surface) 88%, transparent);
-    --color-dialog-bg: color-mix(in srgb, var(--color-surface) 94%, transparent);
 }
