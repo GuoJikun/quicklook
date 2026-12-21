@@ -34,7 +34,7 @@ pub fn open_settings_window(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("/settings".into()))
         .center()
         .title(texts.settings)
-        .inner_size(800.0, 600.0)
+        .inner_size(840.0, 600.0)
         .min_inner_size(640.0, 480.0)
         .decorations(false)
         // 透明窗口是 Mica 的前提，只能在创建时定；不支持的旧系统不开，
