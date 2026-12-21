@@ -1,4 +1,7 @@
-use app_lib::utils::{detect_language_no_ext, get_file_info};
+use std::collections::HashSet;
+
+use app_lib::preview::route::WebRoute;
+use app_lib::utils::{detect_language_no_ext, format_groups, get_file_info};
 
 /// 在临时目录下创建指定文件名的测试文件，返回其绝对路径。
 fn touch(name: &str) -> String {
@@ -14,48 +17,87 @@ fn type_of(path: &str) -> Option<String> {
 }
 
 #[test]
-fn maps_builtin_extensions_to_file_types() {
-    let cases = [
-        ("a.md", "Markdown"),
-        ("b.markdown", "Markdown"),
-        ("c.png", "Image"),
-        ("d.PSD", "Image"),
-        ("e.mp4", "Video"),
-        ("f.mp3", "Audio"),
-        ("g.epub", "Book"),
-        ("h.ttf", "Font"),
-        ("i.zip", "Archive"),
-        ("j.rs", "Code"),
-        ("k.json", "Code"),
-        ("l.gltf", "Model3D"),
-        ("m.docx", "Doc"),
-        ("n.pdf", "Doc"),
-        ("o.csv", "Doc"),
-        ("p.pptx", "Doc"),
-    ];
+fn every_formats_json_extension_maps_to_group_type() {
+    let groups = format_groups();
+    assert!(!groups.is_empty());
 
-    for (name, expected) in cases {
-        let path = touch(name);
-        assert_eq!(
-            type_of(&path).as_deref(),
-            Some(expected),
-            "扩展名 {} 的分类应为 {}",
-            name,
-            expected
+    for group in groups {
+        for ext in &group.exts {
+            let path = touch(&format!("sample.{ext}"));
+            assert_eq!(
+                type_of(&path).as_deref(),
+                Some(group.file_type.as_str()),
+                "扩展名 {ext} 应归类为 {}",
+                group.file_type
+            );
+        }
+    }
+}
+
+#[test]
+fn formats_json_extensions_are_unique_and_normalized() {
+    let mut seen = HashSet::new();
+
+    for group in format_groups() {
+        assert!(!group.key.is_empty());
+        assert!(!group.file_type.is_empty());
+        assert!(!group.exts.is_empty(), "分组 {} 没有扩展名", group.key);
+
+        for ext in &group.exts {
+            assert_eq!(*ext, ext.to_lowercase(), "扩展名 {ext} 应为小写");
+            assert!(!ext.starts_with('.'), "扩展名 {ext} 不应带点");
+            assert!(
+                seen.insert(ext.clone()),
+                "扩展名 {ext} 在 formats.json 中重复"
+            );
+        }
+    }
+}
+
+#[test]
+fn formats_json_convert_list_is_subset_of_exts() {
+    for group in format_groups() {
+        for ext in &group.convert {
+            assert!(
+                group.exts.contains(ext),
+                "分组 {} 的 convert 扩展名 {ext} 不在 exts 中",
+                group.key
+            );
+        }
+    }
+}
+
+#[test]
+fn formats_json_groups_have_preview_routes() {
+    for group in format_groups() {
+        let ext = &group.exts[0];
+        let path = touch(&format!("route.{ext}"));
+        let info = get_file_info(&path, &[], &[]).unwrap();
+        let file_type = info.get_file_type().to_string();
+        let route = WebRoute::get_route(&file_type, info);
+        assert_ne!(
+            route.path, "/preview/not-support",
+            "分组 {} 的类型 {} 没有对应路由",
+            group.key, group.file_type
         );
     }
 }
 
 #[test]
-fn maps_audio_extensions() {
-    // wav / flac / opus 均由 WebView2 原生解码，与 mp3 / ogg / m4a 同属 Audio
-    for name in ["a.mp3", "b.ogg", "c.m4a", "d.wav", "e.flac", "f.opus"] {
-        let path = touch(name);
-        assert_eq!(
-            type_of(&path).as_deref(),
-            Some("Audio"),
-            "扩展名 {} 应归类为 Audio",
-            name
+fn doc_extensions_have_render_paths() {
+    // document.rs 的 mode 分发 + document.vue 对 pdf 的特判
+    let handled = [
+        "csv", "xlsx", "xls", "xlsm", "xlsb", "xla", "xlam", "ods", "docx", "pptx", "pdf",
+    ];
+    let doc_group = format_groups()
+        .into_iter()
+        .find(|group| group.key == "doc")
+        .expect("formats.json 缺少 doc 分组");
+
+    for ext in &doc_group.exts {
+        assert!(
+            handled.contains(&ext.as_str()),
+            "doc 扩展名 {ext} 没有对应的解析/渲染分支"
         );
     }
 }

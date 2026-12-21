@@ -61,6 +61,18 @@ describe('语言包', () => {
             expect(zhKeys).toContain(option.labelKey)
         }
     })
+
+    it('formats.json 的每个分组都有对应语言文案', () => {
+        const formats = JSON.parse(readFileSync(join(process.cwd(), 'formats.json'), 'utf-8')) as {
+            groups: { key: string }[]
+        }
+        expect(formats.groups.length).toBeGreaterThan(0)
+        for (const group of formats.groups) {
+            const key = `settings.formats.${group.key}`
+            expect(zhKeys).toContain(key)
+            expect(enKeys).toContain(key)
+        }
+    })
 })
 
 describe('normalizeLocale', () => {
@@ -119,7 +131,8 @@ describe('源码中的文案键', () => {
 
     /**
      * 有一类键不会以 `t('...')` 字面量出现，而是存成字符串字段后动态取值，
-     * 例如 `{ nameKey: 'settings.formats.audio' }` + `t(type.nameKey)`。
+     * 例如 `LOCALE_OPTIONS` 的 `labelKey`。格式分组的 `settings.formats.<key>`
+     * 由 `formats.json` 动态拼接，已在上一条用例中单独校验。
      * 静态扫描工具（i18n 检查器、本文件上一条用例的正则）都看不到它们，
      * 会误报成「未使用」，所以在这里按运行时解析结果单独校验。
      */
@@ -154,8 +167,8 @@ describe('源码中的文案键', () => {
         }
 
         expect(broken).toEqual([])
-        // 防止正则失效导致用例空转：目前至少有 10 个格式名 + 2 个语言名
-        expect(collected.length).toBeGreaterThanOrEqual(12)
+        // 防止正则失效导致用例空转：目前至少有两个语言名 labelKey
+        expect(collected.length).toBeGreaterThanOrEqual(2)
     })
 
     it('没有遗留硬编码的中文界面文案', () => {

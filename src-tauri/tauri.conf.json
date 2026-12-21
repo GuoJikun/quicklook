@@ -46,7 +46,6 @@
       "binaries/ffprobe"
     ],
     "resources": {
-      "resources/config.json": "config.json",
       "dlls/pdfium.dll": "pdfium.dll"
     },
     "windows": {

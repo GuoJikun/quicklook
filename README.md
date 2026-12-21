@@ -37,18 +37,20 @@ Windows 文件快速预览工具 —— 在资源管理器里选中文件，按�
 
 ## 支持预览的格式
 
+<!-- formats:start -->
 | 类型 | 数量 | 扩展名 |
 | --- | ---: | --- |
 | Markdown | 2 | `markdown` `md` |
-| 文档 | 11 | `docx` `pptx` `xls` `xlsx` `xlsm` `xlsb` `xla` `xlam` `ods` `csv` `pdf` |
-| 代码 | 50 | `txt` `cpp` `js` `mjs` `cjs` `ts` `mts` `tsx` `rs` `py` `java` `html` `css` `scss` `sass` `less` `styl` `c` `cs` `go` `vue` `svelte` `astro` `jsx` `json` `yml` `yaml` `toml` `bat` `ps1` `ini` `swift` `kt` `php` `h` `xml` `sql` `pug` `lua` `r` `d` `vb` `pas` `scala` `dart` `rb` `m` `log` `bash` `zig` |
 | 图片 | 21 | `jpg` `jpeg` `png` `gif` `webp` `bmp` `ico` `svg` `apng` `psd` `tiff` `tif` `tga` `pbm` `pgm` `ppm` `qoi` `exr` `heic` `heif` `jxl` |
 | 视频 | 11 | `mp4` `webm` `mkv` `avi` `mov` `wmv` `mpg` `mpeg` `m4v` `3gp` `3g2` |
 | 音频 | 6 | `mp3` `ogg` `m4a` `wav` `flac` `opus` |
-| 电子书 | 1 | `epub` |
+| 文档 | 11 | `docx` `pptx` `xls` `xlsx` `xlsm` `xlsb` `xla` `xlam` `ods` `csv` `pdf` |
+| 代码 | 51 | `txt` `cpp` `js` `mjs` `cjs` `ts` `mts` `tsx` `rs` `py` `java` `html` `htm` `css` `scss` `sass` `less` `styl` `c` `cs` `go` `vue` `svelte` `astro` `jsx` `json` `yml` `yaml` `toml` `bat` `ps1` `ini` `swift` `kt` `php` `h` `xml` `sql` `pug` `lua` `r` `d` `vb` `pas` `scala` `dart` `rb` `m` `log` `bash` `zig` |
 | 字体 | 4 | `ttf` `otf` `woff2` `woff` |
 | 压缩包 | 30 | `zip` `7z` `rar` `tar` `gz` `tgz` `bz2` `tbz2` `xz` `txz` `zst` `tzst` `cpio` `ar` `deb` `a` `jar` `war` `ear` `apk` `aar` `whl` `vsix` `nupkg` `crx` `xpi` `egg` `kra` `xps` `oxps` |
+| 电子书 | 1 | `epub` |
 | 3D 模型 | 13 | `gltf` `glb` `stl` `obj` `ply` `fbx` `3mf` `dae` `3ds` `amf` `wrl` `lwo` `lws` |
+<!-- formats:end -->
 
 此外还支持无扩展名文件的识别（如 `README`、`Makefile`、`Dockerfile`、`.env`），以及用户自定义的代码与视频扩展名。
 

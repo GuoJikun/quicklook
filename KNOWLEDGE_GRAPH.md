@@ -87,7 +87,6 @@ E:/private/Rust/quicklook/
 │       │                          #   mica_state(), set_mica()
 │       ├── helper/                # 内部业务逻辑
 │       │   ├── mod.rs             # get_webview_window(), get_scaled_size()
-│       │   ├── config.rs          # 读取 resources/config.json
 │       │   ├── selected_file.rs   # COM 获取前台窗口选中文件路径
 │       │   ├── win.rs             # Win32 API 封装
 │       │   ├── audio.rs           # 重导出 quicklook-audio
@@ -101,7 +100,7 @@ E:/private/Rust/quicklook/
 │       │   ├── route.rs           # 文件类型 → 前端路由
 │       │   └── window.rs          # 创建/导航预览窗口
 │       └── utils/
-│           └── mod.rs             # File 结构体 + FILE_TYPE_MAPPING (149 个生效扩展名)
+│           └── mod.rs             # File 结构体 + formats.json 内嵌格式映射 (150 个生效扩展名)
 ├── crates/
 │   ├── error/                     # quicklook-error
 │   │   └── src/lib.rs             # QuickLookError 统一错误类型
@@ -139,11 +138,9 @@ main.rs
 lib.rs (Tauri Builder)
   ├── tauri 插件 x 9  (opener, store, single-instance, shell, dialog, updater, fs, autostart, log)
   ├── setup hook
-  │   ├── helper::config::read_config() → app.manage(config)
-  │   ├── app.listen("config_update")   → 热更新配置
   │   ├── preview::init_preview_file()  → 安装键盘钩子
   │   └── tray::create_tray()           → 系统托盘
-  └── invoke_handler (注册 22 个 command)
+  └── invoke_handler (注册 30 个 command)
 
 commands/ (IPC 入口)     helper/ (业务逻辑)     crates/ (工作空间)
 ┌──────────┐            ┌────────────┐        ┌──────────────────┐
@@ -155,7 +152,6 @@ commands/ (IPC 入口)     helper/ (业务逻辑)     crates/ (工作空间)
 │ video    │─────────── │ ffmp.rs    │
 │ system   │──┬──────── │ win.rs     │
 │          │  ├──────── │ monitor.rs │
-│          │  ├──────── │ config.rs  │
 │          │  └──────── │ ffmp.rs    │
 └──────────┘            └────────────┘
 
@@ -170,14 +166,14 @@ preview/ (预览激活流程)
                  helper/selected_file.rs (COM 获取选中文件)
                       │
                       ↓
-                 utils/mod.rs (get_file_info → FILE_TYPE_MAPPING)
+                 utils/mod.rs (get_file_info → formats.json 内嵌映射)
 
 error.rs (统一错误类型: QuickLookError)
   ↑ 被所有 commands/ 和 helper/ 模块引用
 
 ```
 
-## IPC 命令清单 (25 个)
+## IPC 命令清单 (30 个)
 
 | 命令 | 方向 | 前端模块 | 后端入口 | 后端实现 |
 |------|------|----------|----------|----------|
@@ -203,6 +199,7 @@ error.rs (统一错误类型: QuickLookError)
 | `show_open_with_dialog` | FE → BE | header.vue | `commands/system.rs` | helper/win (SHOpenWithDialog) |
 | `get_default_program_name` | FE → BE | header.vue | `commands/system.rs` | helper/win (AssocQueryStringW) |
 | `set_log_level` | FE → BE | settings.vue | `commands/system.rs` | log::set_max_level |
+| `get_formats` | FE → BE | settings.vue / image.vue | `commands/system.rs` | 返回 formats.json 格式分组（唯一数据源） |
 | `set_locale` | FE → BE | settings.vue | `commands/system.rs` | i18n::save_locale + tray::refresh_tray + emit `locale-changed` |
 | `mica_state` | FE → BE | hooks/mica.ts | `commands/system.rs` | helper/mica (注册表读 build + store 读开关) |
 | `set_mica` | FE → BE | settings.vue | `commands/system.rs` | helper/mica (DWMWA_SYSTEMBACKDROP_TYPE) + emit `mica-changed` |
@@ -227,7 +224,7 @@ window.rs: PreviewFile::preview_file()
         │     └── 或 IUIAutomation (对话框)
         │
         │  2. get_file_info(path, customExts)
-        │     └── FILE_TYPE_MAPPING (149 个生效扩展名)
+        │     └── formats.json 内嵌映射 (150 个生效扩展名)
         │     └── detect_language_no_ext() (无扩展名文件)
         │     └── 返回 File { file_type, path, extension, size, last_modified, name }
         │
@@ -271,10 +268,15 @@ window.rs: PreviewFile::preview_file()
               └── PPTX:  invoke('document') → PptxViewer（幻灯片导航/备注/缩放，自研 OOXML 解析 + SVG 渲染）
 ```
 
-## 文件分类映射 (utils/mod.rs)
+## 文件分类映射 (formats.json)
 
 ```
-FILE_TYPE_MAPPING（149 个生效扩展名；doc/ppt 与 exe/dmg/deb/rpm/apk/appimage 共 8 项已注释）
+根目录 formats.json（唯一数据源：Rust 映射 / 前端设置页 / README 表格共用）
+├── Rust: utils/mod.rs include_str! 内嵌 → FILE_TYPE_MAPPING
+├── 前端: get_formats IPC → settings.vue（展示）/ image.vue（convert 转码清单）
+└── README: scripts/update-readme-formats.mjs 生成表格，CI `pnpm formats:check` 校验
+
+FILE_TYPE_MAPPING（150 个生效扩展名，来自根目录 formats.json）
 
 Markdown  : md, markdown
 Doc       : docx, pptx, xls, xlsx, xlsm, xlsb, xla, xlam, ods, csv, pdf
@@ -287,7 +289,7 @@ Font      : ttf, otf, woff2, woff
 Archive   : zip, 7z, rar, tar, gz, tgz, bz2, tbz2, xz, txz, zst, tzst
             cpio, ar, deb, a, jar, war, ear, apk, aar, whl, vsix
             nupkg, crx, xpi, egg, kra, xps, oxps
-Code (50): txt, cpp, js, mjs, cjs, ts, mts, tsx, rs, py, java, html, css
+Code (51): txt, cpp, js, mjs, cjs, ts, mts, tsx, rs, py, java, html, htm, css
             scss, sass, less, styl, c, cs, go, vue, svelte, astro, jsx
             json, yml, yaml, toml, bat, ps1, ini, swift, kt, php, h
             xml, sql, pug, lua, r, d, vb, pas, scala, dart, rb, m, log, bash, zig
@@ -377,17 +379,9 @@ Tauri Plugin Store (config.data) -- 持久化到磁盘
 ├── autostart: boolean               (开机自启)
 └── ... (其他设置项)
 
-resources/config.json (编译时内嵌，扁平 key：preview.<类型>[.checked])
-├── preview.markdown / preview.markdown.checked     (Markdown 格式白名单)
-├── preview.image / preview.image.checked
-├── preview.video / preview.video.checked
-├── preview.audio / preview.audio.checked
-├── preview.doc / preview.doc.checked
-├── preview.code / preview.code.checked
-├── preview.font / preview.font.checked
-├── preview.archive / preview.archive.checked
-├── preview.book / preview.book.checked
-├── preview.model / preview.model.checked           (3D 模型格式白名单)
+根目录 formats.json（编译期 include_str! 内嵌，分组 key 与前端 settings.formats.<key> 对应）
+├── markdown / image / video / audio / doc / code / font / archive / book / model
+└── image 组的 convert 列表：需要后端转码的扩展名（PSD / HEIC / JXL 等）
 ```
 
 ## Rust 工作空间依赖

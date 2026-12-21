@@ -39,6 +39,7 @@ const getLanguage = (extension: string): string => {
         cts: 'typescript',
         mts: 'typescript',
         markdown: 'markdown',
+        htm: 'html',
         json5: 'json',
         ps1: 'powershell',
         styl: 'stylus',

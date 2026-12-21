@@ -27,6 +27,12 @@ fn level_filter_of(level: usize) -> LevelFilter {
     }
 }
 
+/// 返回受支持的格式分组（与 Rust 侧文件分类共用 `formats.json` 唯一数据源）
+#[command]
+pub fn get_formats() -> Vec<crate::utils::FormatGroup> {
+    crate::utils::format_groups()
+}
+
 #[command]
 pub fn set_log_level(level: usize) -> Result<(), QuickLookError> {
     // 与前端 @tauri-apps/plugin-log 的 LogLevel 枚举保持一致：Trace=1 ... Error=5

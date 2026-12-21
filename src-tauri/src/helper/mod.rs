@@ -1,5 +1,4 @@
 pub mod audio;
-pub mod config;
 pub mod ffmp;
 pub mod image;
 pub mod mica;

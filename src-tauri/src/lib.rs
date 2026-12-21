@@ -8,7 +8,7 @@ pub mod utils;
 
 use std::path::PathBuf;
 
-use tauri::{Listener, Manager};
+use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 #[cfg(not(debug_assertions))]
 use tauri_plugin_autostart::ManagerExt;
@@ -18,10 +18,11 @@ use tauri_plugin_store::StoreExt;
 use commands::{
     UpgradeState, archive, archive_is_password_protected, cancel_video_conversion, check_ffmpeg,
     clear_cache, clear_image_cache, clear_pdf_cache, convert_to_png, convert_video_to_hls,
-    document, get_default_program_name, get_epub_chapter, get_epub_info, get_pdf_outline,
-    get_pdf_page_sizes, mica_state, open_upgrade, parse_lrc, prepare_video_for_preview,
-    read_audio_info, render_pdf_page, resolve_epub_link, set_locale, set_log_level, set_mica,
-    set_window_dark, show_open_with_dialog, upgrade_cancel_download, upgrade_download_and_install,
+    document, get_default_program_name, get_epub_chapter, get_epub_info, get_formats,
+    get_pdf_outline, get_pdf_page_sizes, mica_state, open_upgrade, parse_lrc,
+    prepare_video_for_preview, read_audio_info, render_pdf_page, resolve_epub_link, set_locale,
+    set_log_level, set_mica, set_window_dark, show_open_with_dialog, upgrade_cancel_download,
+    upgrade_download_and_install,
 };
 
 /// 解析随包分发的 ffmpeg / ffprobe 路径。
@@ -93,8 +94,6 @@ pub fn run() {
     // 初始化
     let app = builder
         .setup(|app| {
-            let handle = app.handle();
-
             // 注入随包分发的 ffmpeg / ffprobe，缺失时自动回退 PATH 查找
             match resolve_bundled_binaries() {
                 Some((ffmpeg, ffprobe)) => {
@@ -103,18 +102,6 @@ pub fn run() {
                 },
                 None => log::info!("未找到随包分发的 ffmpeg，回退到 PATH 查找"),
             }
-
-            let config = helper::config::read_config(handle)?;
-            app.manage(config);
-
-            let handle_clone = handle.clone();
-            let _ = app.listen("config_update", move |event| {
-                let handle = handle_clone.clone();
-                log::debug!("update event: {:?}", event);
-                if let Ok(conf) = helper::config::read_config(&handle_clone) {
-                    handle.manage(conf);
-                }
-            });
 
             #[cfg(debug_assertions)]
             {
@@ -175,6 +162,7 @@ pub fn run() {
             archive_is_password_protected,
             document,
             get_default_program_name,
+            get_formats,
             open_upgrade,
             set_log_level,
             set_locale,

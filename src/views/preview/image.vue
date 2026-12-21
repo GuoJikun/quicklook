@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n'
 import type { FileInfo } from '@/utils/typescript'
 import LayoutPreview from '@/components/layout-preview.vue'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { needsImageConversion } from '@/utils/formats'
 import PreviewImage from './components/preview-image.vue'
 
 defineOptions({
@@ -29,8 +30,6 @@ const loading = ref(false)
 const imgPath = ref<string>()
 // 图片全屏时隐藏标题行与命令栏，进入沉浸模式
 const isFullscreen = ref(false)
-
-const convertFormats = ['psd', 'tiff', 'tif', 'tga', 'pbm', 'pgm', 'ppm', 'qoi', 'exr', 'heic', 'heif', 'jxl']
 
 const previewRef = ref<InstanceType<typeof PreviewImage> | null>(null)
 const ZOOM_STEP = 1.2
@@ -48,7 +47,7 @@ const init = async () => {
     loading.value = true
     let path = fileInfo.value?.path as string
     const ext = fileInfo.value?.extension as string
-    if (convertFormats.includes(ext)) {
+    if (await needsImageConversion(ext)) {
         path = await invoke('convert_to_png', { path })
     }
     imgPath.value = convertFileSrc(path) as string

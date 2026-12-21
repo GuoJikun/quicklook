@@ -16,11 +16,10 @@ import {
 } from '@vicons/fluent'
 import { app } from '@tauri-apps/api'
 import { invoke } from '@tauri-apps/api/core'
-import { BaseDirectory } from '@tauri-apps/plugin-fs'
 import { LogLevel } from '@tauri-apps/plugin-log'
 import type { Store } from '@tauri-apps/plugin-store'
 import { getConfigStore } from '@/utils/store'
-import { readTextFile } from '@/utils'
+import { getFormats } from '@/utils/formats'
 import { LOCALE_OPTIONS, currentLocale, setLocale, type LocaleCode } from '@/locales'
 import { useTheme, type ThemePreference } from '@/hooks/theme'
 import { useMica } from '@/hooks/mica'
@@ -176,20 +175,12 @@ interface FormatSupport {
 }
 
 async function getConfig(): Promise<FormatSupport[]> {
-    const config = await readTextFile('config.json', { baseDir: BaseDirectory.Resource })
-    const data = JSON.parse(config)
-    return [
-        { nameKey: 'settings.formats.markdown', code: 'Md', data: data['preview.markdown.checked'] },
-        { nameKey: 'settings.formats.image', code: 'Image', data: data['preview.image.checked'] },
-        { nameKey: 'settings.formats.video', code: 'Video', data: data['preview.video.checked'] },
-        { nameKey: 'settings.formats.audio', code: 'Audio', data: data['preview.audio.checked'] },
-        { nameKey: 'settings.formats.doc', code: 'Doc', data: data['preview.doc.checked'] },
-        { nameKey: 'settings.formats.code', code: 'Code', data: data['preview.code.checked'] },
-        { nameKey: 'settings.formats.font', code: 'Font', data: data['preview.font.checked'] },
-        { nameKey: 'settings.formats.archive', code: 'Archive', data: data['preview.archive.checked'] },
-        { nameKey: 'settings.formats.book', code: 'Book', data: data['preview.book.checked'] },
-        { nameKey: 'settings.formats.model', code: 'Model', data: data['preview.model.checked'] },
-    ]
+    const groups = await getFormats()
+    return groups.map(group => ({
+        nameKey: `settings.formats.${group.key}`,
+        code: group.type,
+        data: group.exts,
+    }))
 }
 
 const config = ref<FormatSupport[]>([])

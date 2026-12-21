@@ -190,177 +190,48 @@ pub fn get_file_info(
     })
 }
 
-// 返回一个文件扩展名到文件类型的映射
+/// 所有受支持扩展名的唯一数据源：Rust 映射、前端设置页与 README 共用
+const FORMATS_JSON: &str = include_str!("../../../formats.json");
+
+/// 一组受支持的文件格式（`formats.json` 中的一个分组）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormatGroup {
+    /// 前端 i18n 键与展示顺序（`settings.formats.<key>`）
+    pub key: String,
+    /// 预览路由类型，与 `WebRoute::get_route` 的分支一一对应
+    #[serde(rename = "type")]
+    pub file_type: String,
+    /// 该类型支持的全部扩展名（小写、不带点）
+    pub exts: Vec<String>,
+    /// 需要后端转码后预览的扩展名（目前仅 Image 组使用）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub convert: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FormatsFile {
+    version: u32,
+    groups: Vec<FormatGroup>,
+}
+
+static FORMAT_GROUPS: LazyLock<Vec<FormatGroup>> = LazyLock::new(|| {
+    let parsed: FormatsFile = serde_json::from_str(FORMATS_JSON).expect("formats.json 解析失败");
+    assert_eq!(parsed.version, 1, "不支持的 formats.json 版本");
+    parsed.groups
+});
+
+/// 返回受支持的格式分组（供设置页展示与图片转码判断使用）
+pub fn format_groups() -> Vec<FormatGroup> {
+    FORMAT_GROUPS.clone()
+}
+
+// 返回一个文件扩展名到文件类型的映射（从 formats.json 构建）
 static FILE_TYPE_MAPPING: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
-    HashMap::from([
-        // md
-        ("markdown", "Markdown"),
-        ("md", "Markdown"),
-        // DOC 文件
-        // ("doc", "Doc"),
-        ("docx", "Doc"),
-        ("xls", "Doc"),
-        ("xlsx", "Doc"),
-        ("xlsm", "Doc"),
-        ("xlsb", "Doc"),
-        ("xla", "Doc"),
-        ("xlam", "Doc"),
-        ("ods", "Doc"),
-        ("csv", "Doc"),
-        // ("ppt", "Doc"),
-        ("pptx", "Doc"),
-        // 字体文件
-        ("ttf", "Font"),
-        ("otf", "Font"),
-        ("woff2", "Font"),
-        ("woff", "Font"),
-        // 图片文件
-        ("jpg", "Image"),
-        ("jpeg", "Image"),
-        ("png", "Image"),
-        ("gif", "Image"),
-        ("webp", "Image"),
-        ("bmp", "Image"),
-        ("ico", "Image"),
-        ("svg", "Image"),
-        ("apng", "Image"),
-        ("psd", "Image"),
-        ("tiff", "Image"),
-        ("tif", "Image"),
-        ("tga", "Image"),
-        ("pbm", "Image"),
-        ("pgm", "Image"),
-        ("ppm", "Image"),
-        ("qoi", "Image"),
-        ("exr", "Image"),
-        ("heic", "Image"),
-        ("heif", "Image"),
-        ("jxl", "Image"),
-        // 视频文件
-        ("mp4", "Video"),
-        ("webm", "Video"),
-        ("mkv", "Video"),
-        ("avi", "Video"),
-        ("mov", "Video"),
-        ("wmv", "Video"),
-        ("mpg", "Video"),
-        ("mpeg", "Video"),
-        ("m4v", "Video"),
-        ("3gp", "Video"),
-        ("3g2", "Video"),
-        // 音频文件
-        ("mp3", "Audio"),
-        ("ogg", "Audio"),
-        ("m4a", "Audio"),
-        ("wav", "Audio"),
-        ("flac", "Audio"),
-        ("opus", "Audio"),
-        // 压缩文件
-        ("7z", "Archive"),
-        ("zip", "Archive"),
-        ("rar", "Archive"),
-        ("tar", "Archive"),
-        ("gz", "Archive"),
-        ("tgz", "Archive"),  // tar.gz 的简写
-        ("bz2", "Archive"),  // bzip2 压缩文件
-        ("tbz2", "Archive"), // tar.bz2 的简写
-        ("xz", "Archive"),   // xz 压缩文件
-        ("txz", "Archive"),  // tar.xz 的简写
-        ("zst", "Archive"),  // zstandard 压缩文件
-        ("tzst", "Archive"), // tar.zst 的简写
-        ("cpio", "Archive"), // CPIO 归档
-        ("ar", "Archive"),   // Unix ar 归档
-        ("deb", "Archive"),  // Debian 软件包（外层 ar）
-        ("a", "Archive"),    // 静态库
-        // ZIP 本质但带特殊扩展名
-        ("jar", "Archive"),   // Java 归档
-        ("war", "Archive"),   // Java Web 归档
-        ("ear", "Archive"),   // Java Enterprise 归档
-        ("apk", "Archive"),   // Android 应用包
-        ("aar", "Archive"),   // Android 归档
-        ("whl", "Archive"),   // Python wheel
-        ("vsix", "Archive"),  // VS Code 扩展
-        ("nupkg", "Archive"), // NuGet 包
-        ("crx", "Archive"),   // Chrome 扩展
-        ("xpi", "Archive"),   // Firefox 扩展
-        ("egg", "Archive"),   // Python egg
-        ("kra", "Archive"),   // Krita 文档
-        ("xps", "Archive"),   // XML Paper Specification
-        ("oxps", "Archive"),  // OpenXPS
-        // 书籍文件
-        ("pdf", "Doc"),
-        ("epub", "Book"),
-        // 3D 模型文件
-        ("gltf", "Model3D"),
-        ("glb", "Model3D"),
-        ("stl", "Model3D"),
-        ("obj", "Model3D"),
-        ("ply", "Model3D"),
-        ("fbx", "Model3D"),
-        ("3mf", "Model3D"),
-        ("dae", "Model3D"),
-        ("3ds", "Model3D"),
-        ("amf", "Model3D"),
-        ("wrl", "Model3D"),
-        ("lwo", "Model3D"),
-        ("lws", "Model3D"),
-        // 代码文件
-        ("txt", "Code"),
-        ("cpp", "Code"),
-        ("js", "Code"),
-        ("mjs", "Code"),
-        ("cjs", "Code"),
-        ("ts", "Code"),
-        ("mts", "Code"),
-        ("tsx", "Code"),
-        ("rs", "Code"),
-        ("py", "Code"),
-        ("java", "Code"),
-        ("html", "Code"),
-        ("css", "Code"),
-        ("scss", "Code"),
-        ("sass", "Code"),
-        ("less", "Code"),
-        ("styl", "Code"),
-        ("c", "Code"),
-        ("cs", "Code"),
-        ("go", "Code"),
-        ("vue", "Code"),
-        ("svelte", "Code"),
-        ("astro", "Code"),
-        ("jsx", "Code"),
-        ("json", "Code"),
-        ("yml", "Code"),
-        ("yaml", "Code"),
-        ("toml", "Code"),
-        ("bat", "Code"),
-        ("ps1", "Code"),
-        ("ini", "Code"),
-        ("swift", "Code"),
-        ("kt", "Code"),
-        ("php", "Code"),
-        ("h", "Code"),
-        ("xml", "Code"),
-        ("sql", "Code"),
-        ("pug", "Code"),
-        ("lua", "Code"),
-        ("r", "Code"),
-        ("d", "Code"),
-        ("vb", "Code"),
-        ("pas", "Code"),
-        ("scala", "Code"),
-        ("dart", "Code"),
-        ("rb", "Code"),
-        ("m", "Code"),
-        ("log", "Code"),
-        ("bash", "Code"),
-        ("zig", "Code"),
-        // 应用程序文件
-        // ("exe", "App"),
-        // ("dmg", "App"),
-        // ("deb", "App"),
-        // ("rpm", "App"),
-        // ("apk", "App"),
-        // ("appimage", "App"),
-    ])
+    let mut map = HashMap::new();
+    for group in FORMAT_GROUPS.iter() {
+        for ext in &group.exts {
+            map.insert(ext.as_str(), group.file_type.as_str());
+        }
+    }
+    map
 });

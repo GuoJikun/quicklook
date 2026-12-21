@@ -23,3 +23,5 @@ jobs:
         run: pnpm install
       - name: Check types
         run: pnpm run type-check
+      - name: Check README formats table
+        run: pnpm run formats:check
