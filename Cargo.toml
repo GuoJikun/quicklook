@@ -1,14 +1,14 @@
 [workspace]
 members = [
-    "src-tauri",
-    "crates/archive",
-    "crates/book",
-    "crates/docs",
-    "crates/error",
-    "crates/cache",
-    "crates/audio",
-    "crates/image",
-    "crates/video",
+  "src-tauri",
+  "crates/archive",
+  "crates/book",
+  "crates/docs",
+  "crates/error",
+  "crates/cache",
+  "crates/audio",
+  "crates/image",
+  "crates/video",
 ]
 resolver = "2"
 
@@ -32,3 +32,8 @@ image = { version = "0.25", default-features = false }
 
 [workspace.metadata.rustfmt]
 config-path = "rustfmt.toml"
+
+# 只保留 strip：剥离符号几乎不增加构建时间。
+# lto / codegen-units = 1 能进一步优化体积与性能，但会显著拉长 CI 发布构建，故不启用。
+[profile.release]
+strip = true
