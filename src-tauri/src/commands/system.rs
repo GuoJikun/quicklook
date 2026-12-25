@@ -42,11 +42,21 @@ pub fn set_log_level(level: usize) -> Result<(), QuickLookError> {
     Ok(())
 }
 
+/// 「打开方式」是模态系统对话框，同步命令会把主线程一直堵到用户关闭它，
+/// 期间整个应用的窗口事件都无法处理。因此取 HWND 与弹窗整体放进 blocking 线程：
+/// 模态只禁用 owner 窗口，主线程消息循环照常运转。
+/// `win::show_open_with_dialog` 内部自行 CoInitializeEx，对调用线程没有要求。
 #[command]
-pub fn show_open_with_dialog(app: AppHandle, path: &str) {
-    if let Some(preview_window) = app.get_webview_window("preview") {
-        let hwnd = preview_window.hwnd().unwrap_or(HWND::default());
-        let _ = win::show_open_with_dialog(path, hwnd);
+pub async fn show_open_with_dialog(app: AppHandle, path: String) {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(preview_window) = app.get_webview_window("preview") {
+            let hwnd = preview_window.hwnd().unwrap_or(HWND::default());
+            let _ = win::show_open_with_dialog(&path, hwnd);
+        }
+    })
+    .await;
+    if let Err(e) = result {
+        log::error!("打开方式对话框任务执行失败: {}", e);
     }
 }
 

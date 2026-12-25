@@ -36,9 +36,17 @@ fn check_ffmpeg_with_cache(app: &AppHandle) -> bool {
     available
 }
 
+/// 首次检测要 spawn `ffmpeg -version` 子进程，同步命令会阻塞主线程，
+/// 因此放进 blocking 线程；任务异常按不可用处理，不影响设置页展示。
 #[command]
-pub fn check_ffmpeg(app: AppHandle) -> bool {
-    check_ffmpeg_with_cache(&app)
+pub async fn check_ffmpeg(app: AppHandle) -> bool {
+    match tauri::async_runtime::spawn_blocking(move || check_ffmpeg_with_cache(&app)).await {
+        Ok(available) => available,
+        Err(e) => {
+            log::error!("ffmpeg 检测任务执行失败: {}", e);
+            false
+        },
+    }
 }
 
 #[command]
@@ -57,7 +65,11 @@ pub async fn convert_video_to_hls(path: String) -> Result<String, QuickLookError
         .map_err(|e| QuickLookError::VideoConversion(format!("转码任务执行失败: {}", e)))?
 }
 
+/// 取消时要同步等待 taskkill 结束并清理目录，同样移出主线程。
 #[command]
-pub fn cancel_video_conversion() {
-    ffmp::cancel_video_conversion()
+pub async fn cancel_video_conversion() {
+    let result = tauri::async_runtime::spawn_blocking(ffmp::cancel_video_conversion).await;
+    if let Err(e) = result {
+        log::error!("取消视频转换任务执行失败: {}", e);
+    }
 }
