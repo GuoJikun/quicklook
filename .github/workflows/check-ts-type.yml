@@ -10,15 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
-      - name: setup node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - name: setup pnpm
-        uses: pnpm/action-setup@v2
+        uses: actions/checkout@v7
+      # pnpm/setup 一步完成 pnpm 与 Node.js 安装（pnpm 12 + Node 26，v3 要求 pnpm >= 11）
+      # cache 开启 pnpm store 缓存，等价于原先 setup-node 的 cache: pnpm
+      - name: Setup pnpm + Node.js
+        uses: pnpm/setup@v3
         with:
           version: 12
+          runtime: node@26
+          cache: true
+          # 仍由下面的独立步骤执行 pnpm install，不用 action 的隐式安装
+          install: false
       - name: Install frontend dependencies
         run: pnpm install
       - name: Check types

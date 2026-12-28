@@ -21,7 +21,7 @@ jobs:
           Write-Output "tag=$($Latest.tag_name)" >> $env:GITHUB_OUTPUT
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - uses: vedantmgoyal9/winget-releaser@main
+      - uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: GuoJikun.QuickLook
           installers-regex: '_x64-setup\.exe$|_arm64-setup\.exe$'

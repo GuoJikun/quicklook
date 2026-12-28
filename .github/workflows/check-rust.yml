@@ -18,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -69,7 +69,7 @@ jobs:
 
       # key 与 build.yml 的 x64 分支保持一致，脚本哈希未变时可复用已有的构建产物
       - name: Cache ffmpeg build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .ffmpeg-build
           key: ffmpeg-x64-${{ hashFiles('scripts/build-ffmpeg.sh') }}
